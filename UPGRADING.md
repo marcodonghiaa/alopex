@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Exchange-rate helper pins its search_path
+- **Migration:** `20270127000000_fx_rate_to_eur_search_path`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: nothing you can see. `fx_rate_to_eur` now runs with an empty `search_path`, like every other function here, so the Supabase advisor's "Function Search Path Mutable" warning for it goes away.
+- **Roll back:** run `supabase/rollbacks/20270127000000_fx_rate_to_eur_search_path.down.sql`, then `supabase migration repair --status reverted 20270127000000 --linked`.
+
 ### Prices: users take turns
 - **Deploy:** `supabase functions deploy sync-prices`. No migration or dashboard change.
 - What changes: the price sync now prices one holding per user in turn instead of all of one user's holdings before the next user's. Before, a user with hundreds of symbols Yahoo can't price came first on every run and used up the time limit, so users after them never got new prices.

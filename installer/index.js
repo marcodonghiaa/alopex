@@ -15,8 +15,8 @@ const readline = require('readline');
 const lib = require('./lib');
 
 const APP = 'Alopex';
-const BACKEND_REPO = process.env.ALOPEX_BACKEND_REPO || 'marcodonghiaa/alopex';
-const DASHBOARD_REPO = process.env.ALOPEX_DASHBOARD_REPO || 'marcodonghiaa/alopex-web';
+const BACKEND_REPO = process.env.ALOPEX_BACKEND_REPO || lib.REPOS.backend;
+const DASHBOARD_REPO = process.env.ALOPEX_DASHBOARD_REPO || lib.REPOS.dashboard;
 // Each installer release downloads the matching release tag of both repos (tag both before
 // publishing), never a moving branch: what runs is what was released. ALOPEX_REF=main to test.
 const REF = process.env.ALOPEX_REF || `v${require('./package.json').version}`;
@@ -97,6 +97,10 @@ async function download(repo, dir, localDir) {
   const res = await fetch(lib.tarballUrl(repo, REF));
   if (!res.ok) die(`Could not download ${repo} at ${REF} (HTTP ${res.status}).`);
   const archive = Buffer.from(await res.arrayBuffer());
+  const chosen = !!process.env.ALOPEX_REF || !Object.values(lib.REPOS).includes(repo);
+  const check = lib.tarballCheck(archive, { pkg: require('./package.json'), repo, ref: REF, chosen });
+  if (check.error) die(check.error);
+  if (check.warn) console.log(check.warn);
   fs.mkdirSync(dir, { recursive: true });
   // Extracting over an existing install updates the code and leaves .env (not in the archive).
   // The archive sits in a private mkdtemp folder, never at a name another local user could guess.

@@ -267,3 +267,39 @@ test('the download unpacks from a private temp folder and npm ci runs no install
   assert.match(download, /withTempFile\(/);
   assert.match(src, /'ci', '--omit=dev', '--ignore-scripts'/);
 });
+
+// FN-3: the installer ran whatever codeload served for the release tag, so anyone who could move
+// or re-push the tag changed what every `npx create-alopex` runs (with the secret key and the EB
+// key in hand). The release step writes each tarball's sha256 into package.json (covered by npm's
+// own integrity) and the installer refuses a download that doesn't match, before unpacking it.
+test('tarballCheck accepts the released bytes and refuses anything else', () => {
+  const archive = Buffer.from('release bytes');
+  const sha = lib.sha256(archive);
+  assert.match(sha, /^[0-9a-f]{64}$/);
+  const pkg = { tarballs: { ref: 'v1.2.3', sha256: { 'me/app': sha } } };
+  assert.deepEqual(lib.tarballCheck(archive, { pkg, repo: 'me/app', ref: 'v1.2.3' }), {});
+  const bad = lib.tarballCheck(Buffer.from('tampered'), { pkg, repo: 'me/app', ref: 'v1.2.3' });
+  assert.match(bad.error, /does not match the release/);
+  assert.match(bad.error, /Nothing was installed/);
+  // No checksum for this repo or ref: refused, unless the repo or ref was chosen by hand (forks, ALOPEX_REF=main).
+  assert.match(lib.tarballCheck(archive, { pkg, repo: 'me/other', ref: 'v1.2.3' }).error, /no checksum/);
+  assert.match(lib.tarballCheck(archive, { pkg, repo: 'me/app', ref: 'v9.9.9' }).error, /no checksum/);
+  assert.match(lib.tarballCheck(archive, { pkg: {}, repo: 'me/app', ref: 'v1.2.3' }).error, /no checksum/);
+  const chosen = lib.tarballCheck(archive, { pkg, repo: 'me/app', ref: 'main', chosen: true });
+  assert.equal(chosen.error, undefined);
+  assert.match(chosen.warn, /not checked/);
+  // A ref chosen by hand that is the release still has to match.
+  assert.match(lib.tarballCheck(Buffer.from('x'), { pkg, repo: 'me/app', ref: 'v1.2.3', chosen: true }).error, /does not match/);
+});
+
+test('the installer checks each download before unpacking, and publishing needs fresh checksums', () => {
+  const fs = require('node:fs');
+  const index = fs.readFileSync(path.join(__dirname, 'index.js'), 'utf8');
+  const download = index.slice(index.indexOf('async function download('), index.indexOf('async function main('));
+  assert.ok(download.indexOf('lib.tarballCheck(') > 0 && download.indexOf('lib.tarballCheck(') < download.indexOf("'-xzf'"));
+  const pkg = require('./package.json');
+  assert.equal(pkg.scripts.prepublishOnly, 'node checksums.js --check');
+  assert.equal(pkg.scripts.checksums, 'node checksums.js');
+  assert.deepEqual(pkg.files, ['index.js', 'lib.js']); // package.json always ships; checksums.js stays out
+  assert.deepEqual(Object.values(lib.REPOS).sort(), ['marcodonghiaa/alopex', 'marcodonghiaa/alopex-web']);
+});

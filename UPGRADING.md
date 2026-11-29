@@ -10,6 +10,12 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Installer checks the code it downloads
+- **Installer:** reaches you with the next `npx create-alopex@latest`. No migration or function change.
+- What changes: each installer release carries the sha256 of the backend and dashboard release downloads, and refuses (before unpacking anything) a download that doesn't match: "The download of ... does not match the release this installer was published with. Nothing was installed." Before, whoever could move or re-push a release tag on GitHub chose the code every install ran, with your Supabase secret key and Enable Banking key in hand. With `ALOPEX_REF` (for example `main`) or a fork set, there is no published checksum: it says "not checked" and goes on.
+- **Maintainers:** after tagging `v<version>` on both repos, run `npm run checksums` in `installer/` and commit `package.json` before `npm publish` (which re-checks).
+- **Roll back:** use the previous installer: `npx create-alopex@<previous version>`.
+
 ### AI categories: users take turns
 - **Deploy:** `supabase functions deploy post-sync`. No migration or dashboard change.
 - What changes: the AI steps after a sync (categories, transaction types, Splitwise shares) now send one batch per user in turn instead of all of one user's rows before the next user's. Before, a user on a shared install with thousands of uncategorized rows (for example added by hand) used up the AI time limit on every run, on the owner's Gemini key, while other users' rows waited.

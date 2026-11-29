@@ -27,7 +27,11 @@ code, keeps `backend/.env`, applies new migrations and functions, and redeploys 
 
 Each installer version downloads the release tag `v<version>` of both repos and runs exact
 Supabase / Vercel CLI versions, so nothing changes under you between releases.
-Release: tag `v<version>` on both repos, then `npm publish` from `installer/`.
+Release: tag `v<version>` on both repos, then from `installer/` run `npm run checksums` (writes the
+sha256 of both release tarballs into `package.json`), commit that, and `npm publish` (its
+`prepublishOnly` downloads both tarballs again and refuses to publish if the checksums are missing or
+differ). The installer refuses a download that doesn't match, before unpacking it. With
+`ALOPEX_REF` or a fork repo set it can't know the checksum, so it unpacks with a warning.
 
 Forks and testing: `ALOPEX_BACKEND_REPO`, `ALOPEX_DASHBOARD_REPO` (owner/name) and
 `ALOPEX_REF` (tag or branch; `ALOPEX_REF=main` to try unreleased code) choose what is downloaded.

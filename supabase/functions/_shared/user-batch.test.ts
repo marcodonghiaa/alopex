@@ -68,3 +68,34 @@ Deno.test("aiBatches counts only batches that changed something; a stuck one cou
     console.warn = quiet;
   }
 });
+
+// FN-2: aiBatches took "the first" user with empty rows until none were left, so one user with
+// thousands of uncategorized rows (add_manual_transaction in a loop) spent the whole AI budget on
+// the owner's Gemini key while everyone else's rows waited. Users now take turns, one batch each.
+Deno.test("aiBatches gives each user one batch per turn", async () => {
+  const rows = [row("a", "1"), row("a", "2"), row("a", "3"), row("b", "4"), row("c", "5"), row("c", "6")];
+  const db = memoryDb({ transactions: rows });
+  const order: string[] = [];
+  await aiBatches(db, { ...opts, limit: 1 }, () => true, async (batch) => {
+    order.push(batch[0].user_id);
+    for (const r of batch) db.tables.transactions.find((t) => t.entry_reference === r.entry_reference)!.category = "Others";
+  });
+  assertEquals(order, ["a", "b", "c", "a", "c", "a"]);
+});
+
+Deno.test("aiBatches still skips a user whose batch comes back unchanged, while others take turns", async () => {
+  const quiet = console.warn;
+  console.warn = () => {};
+  try {
+    const db = memoryDb({ transactions: [row("a", "1"), row("b", "2"), row("b", "3")] });
+    const order: string[] = [];
+    const filled = await aiBatches(db, { ...opts, limit: 1 }, () => true, async (batch) => {
+      order.push(batch[0].user_id);
+      if (batch[0].user_id === "b") db.tables.transactions.find((t) => t.entry_reference === batch[0].entry_reference)!.category = "Others";
+    });
+    assertEquals(order, ["a", "b", "b"]); // a's second, unchanged batch is a stall and isn't handled
+    assertEquals(filled, 2);
+  } finally {
+    console.warn = quiet;
+  }
+});

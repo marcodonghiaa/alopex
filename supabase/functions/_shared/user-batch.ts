@@ -27,8 +27,10 @@ export async function fetchBatchForOneUser(
   return data;
 }
 
-// One user's batch at a time for `handle` (the AI step) until none is left or time runs out. A
-// batch that comes back unchanged is a stall: that user is skipped for the rest of the run.
+// One user's batch at a time for `handle` (the AI step) until none is left or time runs out. Users
+// take turns, one batch each (FN-2): one user's backlog can't spend the whole AI budget while
+// others wait. A batch that comes back unchanged on that user's next turn is a stall: that user is
+// skipped for the rest of the run.
 // Returns how many rows were handled, not counting a batch that came back unchanged (it filled
 // nothing, H252: counted, it made post-sync's catch-up re-send it for up to 10 rounds). progress
 // holds the same count as it goes, for a caller that reports it even when handle throws.
@@ -42,9 +44,15 @@ export async function aiBatches(
   progress = { rows: 0 },
 ): Promise<number> {
   const stalls = createStallGuard();
+  const hadTurn = new Set<string>();
   while (timeLeft()) {
-    const rows = await fetchBatchForOneUser(db, { ...query, excludeUserIds: stalls.stuckUserIds });
+    const rows = await fetchBatchForOneUser(db, { ...query, excludeUserIds: new Set([...stalls.stuckUserIds, ...hadTurn]) });
+    if (rows.length === 0 && hadTurn.size > 0) {
+      hadTurn.clear(); // everyone had a turn: next round
+      continue;
+    }
     if (rows.length === 0) break;
+    hadTurn.add(rows[0].user_id);
     if (stalls.isStalled(rows.map(stallKey))) {
       console.warn("No progress for one user, skipping them for this run.");
       progress.rows -= rows.length; // the same rows as the batch before: it filled none of them

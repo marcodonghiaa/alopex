@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### AI categories: users take turns
+- **Deploy:** `supabase functions deploy post-sync`. No migration or dashboard change.
+- What changes: the AI steps after a sync (categories, transaction types, Splitwise shares) now send one batch per user in turn instead of all of one user's rows before the next user's. Before, a user on a shared install with thousands of uncategorized rows (for example added by hand) used up the AI time limit on every run, on the owner's Gemini key, while other users' rows waited.
+- **Roll back:** deploy the previous post-sync.
+
 ### Notifications: a device can't be taken over by its address alone
 - **Migration:** `20270129000000_claim_push_proof`. Apply it with `supabase db push --linked`. No function or dashboard change.
 - What changes: when someone turns on check-ins on a browser another account had registered, the device moves to them only if their browser holds that same subscription (it sends the same keys, as it does when you just switch accounts on one browser). Before, anyone who learned a device's push address could move it to their account, so that device got their notifications and stopped getting yours. Turning check-ins on again on your own device works as before.

@@ -2,6 +2,7 @@
 import type { Reply } from "../_shared/origins.ts";
 import { errorTag } from "../_shared/log-safe.ts";
 import { type CallerDeps, callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 
 type Answer<T> = PromiseLike<{ data: T; error: unknown }>;
 
@@ -26,7 +27,8 @@ export const deleteAccountHandler = (deps: DeleteAccountDeps) => async (req: Req
   const userId = await callerOrReply(req, deps, json, "delete-account");
   if (userId instanceof Response) return userId;
 
-  const body = await req.json().catch(() => null);
+  const body = await readJson(req);
+  if (body === TOO_LARGE) return json({ error: "Request too large" }, 413);
   if (body?.confirm !== "DELETE") return json({ error: "Type DELETE to confirm" }, 400);
   const password = body?.password;
   if (typeof password !== "string" || !password || password.length > 1024) {

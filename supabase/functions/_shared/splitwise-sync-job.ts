@@ -15,6 +15,7 @@
 // and keeps the status. Logs counts and error tags only.
 import { type Db, PAGE_SIZE, readPages } from "./batch-update.ts";
 import { errorTag } from "./log-safe.ts";
+import { readJson, TOO_LARGE } from "./body.ts";
 import type { Reply } from "./origins.ts";
 import { type CallerDeps, callerOrReply } from "./caller.ts";
 import { type SplitwiseClient, SplitwiseApiError, type SwExpense, SplitwiseAuthError, SplitwiseProRequiredError, SplitwiseRateLimitError } from "./splitwise-api.ts";
@@ -224,7 +225,8 @@ export const syncNowHandler = (deps: HandlerDeps) => async (req: Request, json: 
   const userId = await callerOrReply(req, deps, json, "sync-splitwise");
   if (userId instanceof Response) return userId;
 
-  const body = await req.json().catch(() => null);
+  const body = await readJson(req);
+  if (body === TOO_LARGE) return json({ error: "Request too large" }, 413);
   const preview = body?.preview === true;
   // Claimed before any work, a failed run's included: Sync now and its preview, once a minute each.
   // Saving a new key (reconnect) frees both, so a run refused for the old key doesn't hold it back.

@@ -2,6 +2,7 @@
 import type { Db } from "../_shared/batch-update.ts";
 import type { Reply } from "../_shared/origins.ts";
 import { type CallerDeps, callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 import type { linkAccounts } from "../_shared/link-accounts.ts";
 import { claimConsent, isConsentInput } from "../_shared/consent-claim.ts";
 
@@ -20,7 +21,8 @@ export const completeHandler = (deps: Deps) => async (req: Request, json: Reply)
   if (userId instanceof Response) return userId;
   const asUser = deps.asUser(req.headers.get("Authorization")!);
 
-  const body = await req.json().catch(() => null);
+  const body = await readJson(req);
+  if (body === TOO_LARGE) return json({ error: "Request too large" }, 413);
   if (!isConsentInput(body)) return json({ error: "Missing code or state" }, 400);
 
   const claim = await claimConsent(asUser, body.state, userId, Date.now());

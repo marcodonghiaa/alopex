@@ -14,6 +14,7 @@ import { EB_API, EB_KEY_INVALID, ebErrorMessage, ebTimeout, signEnableBankingJwt
 import { serveWithCors } from "../_shared/origins.ts";
 import { userCaller } from "../_shared/clients.ts";
 import { callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 import { isCountryCode } from "../_shared/validate.ts";
 import { bankChoices } from "../_shared/bank-info.ts";
 
@@ -25,12 +26,10 @@ Deno.serve(serveWithCors(async (req, json) => {
   const userId = await callerOrReply(req, userCaller, json, "list-banks");
   if (userId instanceof Response) return userId;
 
-  let body: { country?: string };
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: "Invalid JSON body" }, 400);
-  }
+  const read = await readJson(req);
+  if (read === TOO_LARGE) return json({ error: "Request too large" }, 413);
+  if (read === null) return json({ error: "Invalid JSON body" }, 400);
+  const body = read as { country?: string };
   if (!body || !isCountryCode(body.country)) {
     return json({ error: "A valid country is required" }, 400);
   }

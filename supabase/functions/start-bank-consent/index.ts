@@ -13,6 +13,7 @@ import { EB_KEY_INVALID, signEnableBankingJwt } from "../_shared/enable-banking.
 import { serveWithCors } from "../_shared/origins.ts";
 import { asUser, userCaller } from "../_shared/clients.ts";
 import { callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 import { isBankName, isCountryCode, MAX_OPEN_CONSENTS } from "../_shared/validate.ts";
 import { CONSENT_WINDOW_MS } from "../_shared/consent-claim.ts";
 import { consentValidUntil, fetchAspsps, requestConsentUrl } from "../_shared/bank-info.ts";
@@ -26,12 +27,10 @@ Deno.serve(serveWithCors(async (req, json, origin) => {
   if (userId instanceof Response) return userId;
   const supabase = asUser(req.headers.get("Authorization")!);
 
-  let body: { bankName?: string; country?: string };
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: "Invalid JSON body" }, 400);
-  }
+  const read = await readJson(req);
+  if (read === TOO_LARGE) return json({ error: "Request too large" }, 413);
+  if (read === null) return json({ error: "Invalid JSON body" }, 400);
+  const body = read as { bankName?: string; country?: string };
   if (!body || !isBankName(body.bankName) || !isCountryCode(body.country)) {
     return json({ error: "A valid bankName and country are required" }, 400);
   }

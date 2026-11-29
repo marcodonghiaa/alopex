@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Request bodies are capped before they are read
+- **Deploy:** `supabase functions deploy parse-statement start-bank-consent list-banks add-holding complete-bank-consent delete-account reapply-rules splitwise-connect sync-splitwise`. No migration or dashboard change.
+- What changes: every function the dashboard calls reads at most 16 KB of request (parse-statement: the PDF plus 64 KB) and answers "Request too large" (413) past it, without reading the rest, also when the size isn't announced up front. Before, a signed-in user could post hundreds of megabytes and tie up the project's Edge Functions.
+- **Roll back:** deploy the previous functions.
+
 ### Deleting your account: limited password tries
 - **Migration:** `20270130000000_delete_attempts`. Apply it with `supabase db push --linked` **before** `supabase functions deploy delete-account` (function first: every account deletion answers "Couldn't check your password right now" until the migration is in). No dashboard change.
 - What changes: deleting your account allows 5 password checks per 15 minutes; after that it says "Too many tries. Wait 15 minutes and try again." Before, someone holding a stolen session could guess the password there without limit (Supabase Auth's own limit only sees the Edge Function's address), and a hit deletes the account for good.

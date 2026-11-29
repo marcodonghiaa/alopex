@@ -80,7 +80,7 @@ Deno.test("every user with a push subscription is prompted, each once", async ()
 Deno.test("rows are marked prompted only after a push is delivered", async () => {
   const marked: unknown[] = [];
   const tx = { entry_reference: "r1", account_uid: "a1", creditor_name: "Shop", amount: 20, currency: "EUR", category: "Shopping", flow_type: "spend", deleted_at: null };
-  const sub = { id: "s1", endpoint: "https://push.example.com/s1", p256dh: "k", auth: "a" };
+  const sub = { id: "s1", endpoint: "https://fcm.googleapis.com/fcm/send/s1", p256dh: "k", auth: "a" };
   const db = {
     from: (table: string) => {
       const q: Record<string, unknown> = {};
@@ -121,7 +121,7 @@ Deno.test("prompted rows are marked with one update per account", async () => {
       q.update = (u: unknown) => (call = [u], calls.push(call), q);
       q.eq = (...args: unknown[]) => (call?.push(args), q);
       q.in = (...args: unknown[]) => (call?.push(args), q);
-      if (table === "push_subscriptions") q.eq = async () => ({ data: [{ id: "s1", endpoint: "https://push.example.com/s1", p256dh: "k", auth: "a" }], error: null });
+      if (table === "push_subscriptions") q.eq = async () => ({ data: [{ id: "s1", endpoint: "https://fcm.googleapis.com/fcm/send/s1", p256dh: "k", auth: "a" }], error: null });
       q.then = (resolve: (v: unknown) => void) => resolve({ error: call && (call[1] as unknown[])[1] === "a2" ? { message: "x" } : null });
       return q;
     },
@@ -144,7 +144,7 @@ Deno.test("prompted rows are marked with one update per account", async () => {
 Deno.test("a dead subscription is removed; without push keys nothing is sent", async () => {
   const deleted: string[] = [];
   const db = { from: () => ({ delete: () => ({ eq: async (_: string, id: string) => (deleted.push(id), { error: null }) }) }) };
-  const subs: Subscription[] = [{ id: "dead", endpoint: "https://push.example.com/e", p256dh: "k", auth: "a" }, { id: "live", endpoint: "https://push.example.com/e2", p256dh: "k", auth: "a" }];
+  const subs: Subscription[] = [{ id: "dead", endpoint: "https://fcm.googleapis.com/fcm/send/e", p256dh: "k", auth: "a" }, { id: "live", endpoint: "https://fcm.googleapis.com/fcm/send/e2", p256dh: "k", auth: "a" }];
   const delivered = await sendToAllSubscriptions(db, subs, {}, async (sub) => {
     if (sub.id === "dead") throw Object.assign(new Error("gone"), { statusCode: 410 });
   });
@@ -160,7 +160,7 @@ Deno.test("a dead subscription is removed; without push keys nothing is sent", a
 
 // H237: a stored endpoint (rows from before the table check, or a check rolled back) is sent to only
 // when its host could be a push service: never an IP literal, localhost or a name without a dot.
-// A DNS name that resolves to a private address still passes. fails_when=send runs for such a host
+// (FN-7, below, narrows this to the push services.) fails_when=send runs for such a host
 Deno.test("pushes go only to endpoints whose host could be a push service", async () => {
   for (const ep of [
     "http://push.example.com/x", "https://192.168.1.1/x", "https://10.0.0.1:443/x", "https://127.1/x", "https://0x7f.0.0.1/x",
@@ -171,7 +171,7 @@ Deno.test("pushes go only to endpoints whose host could be a push service", asyn
   ]) assertEquals(pushEndpointOk(ep), false, ep);
   for (const ep of [
     "https://fcm.googleapis.com/fcm/send/a1", "https://updates.push.services.mozilla.com/wpush/v2/gAAA",
-    "https://web.push.apple.com/QH9x", "https://wns2-par02p.notify.windows.com/w/?token=AwY", "https://push.example.com:8443/k",
+    "https://web.push.apple.com/QH9x", "https://wns2-par02p.notify.windows.com/w/?token=AwY",
   ]) assertEquals(pushEndpointOk(ep), true, ep);
 
   const sent: string[] = [];
@@ -227,7 +227,7 @@ Deno.test("runConsent reminds only users with a subscription, and counts deliver
   const db = {
     from: (table: string) => {
       if (table === "accounts") return { select: () => ({ not: async () => ({ data: [acc("u1", "Revolut EUR", "2026-10-30T00:00:00Z"), acc("u2", "Wise EUR", "2026-10-23T00:00:00Z")], error: null }) }) };
-      return { select: () => ({ eq: async (_: string, id: string) => ({ data: id === "u1" ? [{ id: "s", endpoint: "https://push.example.com/e", p256dh: "k", auth: "a" }] : [], error: null }) }) };
+      return { select: () => ({ eq: async (_: string, id: string) => ({ data: id === "u1" ? [{ id: "s", endpoint: "https://fcm.googleapis.com/fcm/send/e", p256dh: "k", auth: "a" }] : [], error: null }) }) };
     },
   };
   const sent: string[] = [];
@@ -256,7 +256,7 @@ Deno.test("runConsent: one user's failure doesn't stop the reminders for the oth
   const db = {
     from: (table: string) => {
       if (table === "accounts") return { select: () => ({ not: async () => ({ data: [acc("u1", "Revolut EUR", "2026-10-30T00:00:00Z"), acc("u2", "Wise EUR", "2026-10-30T00:00:00Z")], error: null }) }) };
-      return { select: () => ({ eq: async (_: string, id: string) => (id === "u1" ? { data: null, error: { code: "57014" } } : { data: [{ id: "s", endpoint: "https://push.example.com/e", p256dh: "k", auth: "a" }], error: null }) }) };
+      return { select: () => ({ eq: async (_: string, id: string) => (id === "u1" ? { data: null, error: { code: "57014" } } : { data: [{ id: "s", endpoint: "https://fcm.googleapis.com/fcm/send/e", p256dh: "k", auth: "a" }], error: null }) }) };
     },
   };
   const sent: string[] = [];
@@ -295,7 +295,7 @@ Deno.test("the minimum is in euros: a small charge in another currency isn't pro
 Deno.test("a subscription refused with 403 (this server's push keys) is kept and logged; 404/410 are removed", async () => {
   const deleted: string[] = [];
   const db = { from: () => ({ delete: () => ({ eq: async (_: string, id: string) => (deleted.push(id), { error: null }) }) }) };
-  const sub = (id: string): Subscription => ({ id, endpoint: `https://push.example.com/${id}`, p256dh: "k", auth: "a" });
+  const sub = (id: string): Subscription => ({ id, endpoint: `https://fcm.googleapis.com/fcm/send/${id}`, p256dh: "k", auth: "a" });
   const status: Record<string, number> = { other_keys: 403, busy: 503, bad: 400, gone: 410, missing: 404 };
   const logs: string[] = [];
   const error = console.error;
@@ -310,4 +310,19 @@ Deno.test("a subscription refused with 403 (this server's push keys) is kept and
   } finally {
     console.error = error;
   }
+});
+
+// FN-7: any DNS name passed, so an endpoint like https://169.254.169.254.nip.io/x made the notify
+// job POST to an internal address every hour. Only the browsers' push services are sent to now.
+Deno.test("pushes go only to the browsers' push services", () => {
+  for (const ep of [
+    "https://push.example.com/x", "https://169.254.169.254.nip.io/x", "https://10-0-0-5.sslip.io/x",
+    "https://fcm.googleapis.com.evil.com/x", "https://evil.com/fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x",
+    "https://notify.windows.com/x", "https://a.notify.windows.com.evil.com/x", "https://user@fcm.googleapis.com/x",
+    "https://fcm.googleapis.com", "http://fcm.googleapis.com/x", "https://push.apple.com/x",
+  ]) assertEquals(pushEndpointOk(ep), false, ep);
+  for (const ep of [
+    "https://fcm.googleapis.com/fcm/send/a1", "https://updates.push.services.mozilla.com/wpush/v2/gAAA",
+    "https://web.push.apple.com/QH9x", "https://wns2-par02p.notify.windows.com/w/?token=AwY",
+  ]) assertEquals(pushEndpointOk(ep), true, ep);
 });

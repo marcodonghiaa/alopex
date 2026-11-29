@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Notifications go only to the browsers' push services
+- **Migration:** `20270131000000_push_service_hosts`. Apply it with `supabase db push --linked`, then `supabase functions deploy notify`. No dashboard change.
+- What changes: a notification subscription is stored and sent to only on a browser push service: `fcm.googleapis.com` (Chrome, Edge on Android and most Chromium browsers), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari and iPhone home-screen apps) or `*.notify.windows.com` (Edge on Windows). Before, any web address passed, including names that point at internal addresses (for example `169.254.169.254.nip.io`), so the hourly notify job could be made to call into the network your functions run in. Subscriptions on any other host could never get a notification and are deleted; turn check-ins on again on that device if it was a browser not listed here.
+- **Roll back:** deploy the previous notify, then run `supabase/rollbacks/20270131000000_push_service_hosts.down.sql`, then `supabase migration repair --status reverted 20270131000000 --linked`.
+
 ### Request bodies are capped before they are read
 - **Deploy:** `supabase functions deploy parse-statement start-bank-consent list-banks add-holding complete-bank-consent delete-account reapply-rules splitwise-connect sync-splitwise`. No migration or dashboard change.
 - What changes: every function the dashboard calls reads at most 16 KB of request (parse-statement: the PDF plus 64 KB) and answers "Request too large" (413) past it, without reading the rest, also when the size isn't announced up front. Before, a signed-in user could post hundreds of megabytes and tie up the project's Edge Functions.

@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### The public key can't reach any table
+- **Migration:** `20270128000000_revoke_anon_table_grants`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: nothing you can see. The public (anon/publishable) key no longer has any privilege on the app's tables and views, also for tables added later, and signed-in users keep only read, add, change and delete (no TRUNCATE, REFERENCES or TRIGGER). Before, the older tables (accounts, transactions, push subscriptions and others) still had Supabase's default grants for the public key, so row-level security was the only thing keeping them closed. The sign-in page only talks to Supabase Auth, and the two-step check still runs. If you added your own table that the public key should read, grant it again: `grant select on public.<table> to anon;`.
+- **Roll back:** run `supabase/rollbacks/20270128000000_revoke_anon_table_grants.down.sql`, then `supabase migration repair --status reverted 20270128000000 --linked`.
+
 ### Exchange-rate helper pins its search_path
 - **Migration:** `20270127000000_fx_rate_to_eur_search_path`. Apply it with `supabase db push --linked`. No function or dashboard change.
 - What changes: nothing you can see. `fx_rate_to_eur` now runs with an empty `search_path`, like every other function here, so the Supabase advisor's "Function Search Path Mutable" warning for it goes away.

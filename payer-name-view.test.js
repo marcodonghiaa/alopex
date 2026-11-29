@@ -32,6 +32,7 @@ test('v_transactions_eur payer_name', { skip }, async (t) => {
   await t.test("keeps another user's payers out", () => {
     assert.strictEqual(as(B, "select string_agg(payer_name, ',') from public.v_transactions_eur"), 'Secret Payer');
     assert.strictEqual(as(B, "select count(*) from public.v_transactions_eur where payer_name = 'Acme Srl'"), '0');
-    assert.strictEqual(admin(`begin; set local role anon; select count(*) from public.v_transactions_eur; rollback;`), '0');
+    // anon has no grant on it at all (20270128000000, DB-4).
+    assert.throws(() => admin(`begin; set local role anon; select count(*) from public.v_transactions_eur; rollback;`), /permission denied/);
   });
 });

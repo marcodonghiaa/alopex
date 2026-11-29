@@ -39,6 +39,14 @@ export const deleteAccountHandler = (deps: DeleteAccountDeps) => async (req: Req
   }
   const email = userData.user?.email;
   if (!email) return json({ error: "This account has no password to confirm with" }, 400);
+  // FN-5: 5 password checks per 15 minutes per user, counted before the sign-in: GoTrue only sees
+  // this function's address, so its own limit doesn't slow a stolen session down.
+  const { data: attempt, error: attemptError } = await deps.rpc("splitwise_attempt", { p_user: userId, p_kind: "delete", p_max: 5, p_window: "15 minutes" });
+  if (attemptError) {
+    console.error(`delete-account: attempt check failed: ${errorTag(attemptError)}`);
+    return json({ error: "Couldn't check your password right now. Try again later." }, 503);
+  }
+  if (attempt !== true) return json({ error: "Too many tries. Wait 15 minutes and try again." }, 429);
   const { data: signedIn, error: passwordError } = await deps.signIn(email, password);
   const checkToken = signedIn?.session?.access_token;
   if (checkToken) {

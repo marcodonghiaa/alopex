@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Deleting your account: limited password tries
+- **Migration:** `20270130000000_delete_attempts`. Apply it with `supabase db push --linked` **before** `supabase functions deploy delete-account` (function first: every account deletion answers "Couldn't check your password right now" until the migration is in). No dashboard change.
+- What changes: deleting your account allows 5 password checks per 15 minutes; after that it says "Too many tries. Wait 15 minutes and try again." Before, someone holding a stolen session could guess the password there without limit (Supabase Auth's own limit only sees the Edge Function's address), and a hit deletes the account for good.
+- **Roll back:** deploy the previous delete-account, then run `supabase/rollbacks/20270130000000_delete_attempts.down.sql`, then `supabase migration repair --status reverted 20270130000000 --linked`.
+
 ### Installer checks the code it downloads
 - **Installer:** reaches you with the next `npx create-alopex@latest`. No migration or function change.
 - What changes: each installer release carries the sha256 of the backend and dashboard release downloads, and refuses (before unpacking anything) a download that doesn't match: "The download of ... does not match the release this installer was published with. Nothing was installed." Before, whoever could move or re-push a release tag on GitHub chose the code every install ran, with your Supabase secret key and Enable Banking key in hand. With `ALOPEX_REF` (for example `main`) or a fork set, there is no published checksum: it says "not checked" and goes on.

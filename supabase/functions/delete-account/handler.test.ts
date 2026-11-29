@@ -18,6 +18,7 @@ type Over = {
   deleteError?: unknown;
   closeFails?: boolean;
   signOutFails?: boolean;
+  attempt?: { data: unknown; error: unknown };
 };
 
 function setup(o: Over = {}) {
@@ -46,7 +47,14 @@ function setup(o: Over = {}) {
       steps.push(`signOut ${accessToken}`);
       return o.signOutFails ? Promise.reject(new Error("auth down")) : Promise.resolve({ error: null });
     },
-    rpc: (fn, args) => (steps.push(`${fn} ${args.p_user}`), Promise.resolve(o.allowed ?? { data: true, error: null })),
+    rpc: (fn, args) => {
+      if (fn === "splitwise_attempt") {
+        steps.push(`${fn} ${args.p_user} ${args.p_kind} ${args.p_max} ${args.p_window}`);
+        return Promise.resolve(o.attempt ?? { data: true, error: null });
+      }
+      steps.push(`${fn} ${args.p_user}`);
+      return Promise.resolve(o.allowed ?? { data: true, error: null });
+    },
     sessionIds: (userId) => (steps.push(`sessions ${userId}`), Promise.resolve(o.sessions ?? { data: [{ session_id: "s1" }], error: null })),
     accountSessionIds: (userId) => (
       steps.push(`account sessions ${userId}`),
@@ -81,6 +89,7 @@ Deno.test("password checked, then owner guard, then delete, then bank sessions c
     "getUser Bearer jwt",
     "mfa_satisfied",
     "email u1",
+    "splitwise_attempt u1 delete 5 15 minutes",
     "signIn a@b.c pw",
     "signOut check-jwt",
     "can_delete_user u1",
@@ -174,4 +183,16 @@ Deno.test("the password check's session is signed out at once, whatever happens 
   assertEquals(wrong.steps.some((x) => x.startsWith("signOut")), false);
   // A failed sign-out doesn't block the delete.
   assertEquals(await setup({ signOutFails: true }).call(), { status: 200, body: { ok: true } });
+});
+
+// FN-5: every call tried the password, so a stolen session could guess it without limit (GoTrue
+// only sees the function's own address). One attempt is claimed per password check (5 per 15
+// minutes, splitwise_attempt kind 'delete', 20270130000000) before the sign-in.
+Deno.test("password checks are limited: over the limit or unable to count, no sign-in is tried", async () => {
+  const limited = setup({ attempt: { data: false, error: null } });
+  assertEquals(await limited.call(), { status: 429, body: { error: "Too many tries. Wait 15 minutes and try again." } });
+  assertEquals(limited.steps.some((x) => x.startsWith("signIn")), false);
+  const down = setup({ attempt: { data: null, error: { code: "XX000" } } });
+  assertEquals(await down.call(), { status: 503, body: { error: "Couldn't check your password right now. Try again later." } });
+  assertEquals(down.steps.some((x) => x.startsWith("signIn")), false);
 });

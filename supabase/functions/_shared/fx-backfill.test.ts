@@ -46,3 +46,15 @@ Deno.test("fx backfill: a rate that is not a positive number is never stored", a
   assertEquals(await backfillFx(db, get), 0);
   assertEquals(db.upserts.length, 0);
 });
+
+Deno.test("fx backfill: stops calling out once its time is up (DB-1)", async () => {
+  const db = fakeDb([
+    { currency: "USD", from_date: "2026-08-16", to_date: "2026-11-20" },
+    { currency: "GBP", from_date: "2026-08-16", to_date: "2026-11-20" },
+  ]);
+  const urls: string[] = [];
+  const get = (url: string) => (urls.push(url), Promise.resolve({ rates: {} }));
+  let calls = 0;
+  await backfillFx(db, get, () => calls++ < 1);
+  assertEquals(urls.length, 1);
+});

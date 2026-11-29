@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Exchange-rate backfill can't be flooded
+- **Migration:** `20270125000000_fx_backfill_bounds`. Apply it with `supabase db push --linked`, then `supabase functions deploy post-sync`. No dashboard change.
+- What changes: the past-rates backfill that runs first in post-sync only asks for currencies the ECB publishes (what Frankfurter serves), from no earlier than 1999-01-04, at most 50 at a time, and stops after 20 seconds. Before, a signed-in user on a shared install could save Splitwise shares in thousands of made-up currencies and make every post-sync spend its time on them, so categories, flows and transfer pairs stopped for everyone. Rows in other currencies never had a rate and still don't.
+- **Roll back:** deploy the previous post-sync, run `supabase/rollbacks/20270125000000_fx_backfill_bounds.down.sql`, then `supabase migration repair --status reverted 20270125000000 --linked`.
+
 ### Pending card payments show up right away
 - **Migration:** `20270124000000_pending_transactions`. Apply it with `supabase db push --linked`, then `supabase functions deploy` (sync-bank, notify, detect-recurring changed), **before** updating the dashboard.
 - What changes: card payments the bank has not booked yet (often 1 to 3 days) are saved by the sync and shown as Pending in Activity. Once the bank books one, the next sync replaces the pending row with the booked one, so nothing counts twice. Pending rows never get a "Worth it?" push and don't count toward subscription detection. Banks that don't share pending payments work as before.

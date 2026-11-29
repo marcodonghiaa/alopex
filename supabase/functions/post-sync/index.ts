@@ -45,6 +45,9 @@ const classify: Classify | null = ask
 const BUDGET_MS = 100000;
 // The AI steps stop earlier, so a big backlog never starves the cheap flow and refund steps.
 const AI_BUDGET_MS = 70000;
+// The fx backfill goes first and makes one Frankfurter call per currency (each answers in well under
+// a second, 10 s at most): it must never hold up the steps after it.
+const FX_BUDGET_MS = 20000;
 
 async function matchBrokerRows(): Promise<number> {
   const { data, error } = await supabase.rpc("match_broker_rows");
@@ -60,7 +63,7 @@ Deno.serve(async (req) => {
 
   try {
     // Past exchange rates first: a fresh install has none before today (e2e #8). Best effort.
-    const fxBackfilled = await backfillFx(supabase, getJson).catch((err) => (console.error(`fx backfill failed: ${errorTag(err)}`), 0));
+    const fxBackfilled = await backfillFx(supabase, getJson, () => Date.now() - started < FX_BUDGET_MS).catch((err) => (console.error(`fx backfill failed: ${errorTag(err)}`), 0));
     // Each step on its own: one that throws is logged and makes the run a 500, the rest still run.
     const stepsFailed: string[] = [];
     const keys = timeLeft() ? await runStep("merchantKeys", stepsFailed, () => fillMerchantKeys(supabase, timeLeft), { keys: 0, aliases: 0 }) : { keys: 0, aliases: 0 };

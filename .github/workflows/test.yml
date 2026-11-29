@@ -4,12 +4,14 @@ on:
   push:
   pull_request:
 
-permissions:
-  contents: read
+# No token permission unless a job asks for one (FN-8).
+permissions: {}
 
 jobs:
   test:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     # A throwaway Postgres for the tests that prove row-level security with two users.
     services:
       postgres:
@@ -23,18 +25,21 @@ jobs:
     env:
       RLS_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v5
+      # Actions are pinned to commit SHAs (FN-8); Dependabot bumps them (.github/dependabot.yml).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           # migration-versions.test.js compares new migrations with origin/main.
           fetch-depth: 0
-      - uses: actions/setup-node@v5
+          # Nothing here pushes: keep the token out of .git/config.
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
           node-version: 22
       - run: npm ci
       - run: npm test
-      - uses: denoland/setup-deno@v2
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
-          deno-version: v2.x
+          deno-version: v2.9.6
       # The Edge Functions are TypeScript for Deno: check they compile and run their unit tests.
       - run: deno check --frozen --config supabase/functions/deno.json --node-modules-dir=none supabase/functions/*/index.ts
       - run: deno test --frozen --config supabase/functions/deno.json --node-modules-dir=none --allow-env supabase/functions

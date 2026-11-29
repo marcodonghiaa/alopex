@@ -1,0 +1,14 @@
+# Keeps the SHA-pinned actions in .github/workflows current (FN-8): one weekly PR for all of them,
+# for versions out at least 7 days.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7

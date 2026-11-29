@@ -13,12 +13,14 @@ type Db = { rpc: (fn: string) => PromiseLike<{ data: any; error: unknown }>; fro
 
 const weekBefore = (day: string) => new Date(Date.parse(`${day}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
 
-/** Stores the missing rates; returns how many rows it stored. Best effort per currency. */
-export async function backfillFx(db: Db, get: Get): Promise<number> {
+/** Stores the missing rates; returns how many rows it stored. Best effort per currency. Stops
+ *  starting calls once `timeLeft` says so: the rest waits for the next run. */
+export async function backfillFx(db: Db, get: Get, timeLeft: () => boolean = () => true): Promise<number> {
   const { data, error } = await db.rpc("fx_backfill_needed");
   if (error) throw error;
   let stored = 0;
   for (const gap of (data ?? []) as Gap[]) {
+    if (!timeLeft()) break;
     try {
       // A week earlier, so a weekend or holiday booking has the last working day's rate.
       const url = `${FRANKFURTER}/${weekBefore(gap.from_date)}..${gap.to_date}?base=EUR&symbols=${gap.currency}`;

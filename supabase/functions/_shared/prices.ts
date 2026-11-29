@@ -128,10 +128,18 @@ export async function priceHoldings(
 
 // The order to price in, so the time cutoff never drops the same holdings every run (H187): held
 // ones not priced yet today first, then held ones already priced today, then sold ones (0 shares;
-// still priced when there is time, so their 0 value is written as before). Stable within each group.
+// still priced when there is time, so their 0 value is written as before). Within each group users
+// take turns, one holding each, so one user's many holdings (say symbols Yahoo never prices) can't
+// use up the time of every user after them (FN-1). Otherwise stable.
 export function pricingOrder(holdings: Holding[], pricedToday: Set<string>): Holding[] {
   const rank = (h: Holding) => (Number(h.shares) > 0 ? 0 : 2) + (pricedToday.has(`${h.user_id}|${h.isin}`) ? 1 : 0);
-  return holdings.map((h, i) => ({ h, i, r: rank(h) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.h);
+  const turns = new Map<string, number>();
+  return holdings.map((h, i) => {
+    const r = rank(h);
+    const t = turns.get(`${r}|${h.user_id}`) ?? 0;
+    turns.set(`${r}|${h.user_id}`, t + 1);
+    return { h, i, r, t };
+  }).sort((a, b) => a.r - b.r || a.t - b.t || a.i - b.i).map((x) => x.h);
 }
 
 // Holdings that already have today's snapshot. Only for ordering: on a failed read, none.

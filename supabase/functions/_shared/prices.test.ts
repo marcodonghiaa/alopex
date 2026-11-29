@@ -189,6 +189,15 @@ Deno.test("held holdings not priced yet today go first, then the ones already pr
   assertEquals(order.map((x) => x.isin), ["B", "C", "A", "S", "T"]);
 });
 
+// FN-1: a user whose id sorts first with hundreds of symbols Yahoo doesn't know (never priced, so
+// always "not priced today") used up the time budget every run; users after them never got prices.
+Deno.test("users take turns within each group, so one user's many holdings can't starve the rest", () => {
+  const h = (user_id: string, isin: string, shares = 1) => holding({ user_id, isin, yahoo_symbol: isin, shares });
+  const all = [h("a", "A1"), h("a", "A2"), h("a", "A3"), h("a", "A4"), h("b", "B1"), h("b", "B2"), h("c", "C1"), h("c", "C0", 0)];
+  const order = pricingOrder(all, new Set(["b|B1"]));
+  assertEquals(order.map((x) => x.isin), ["A1", "B2", "C1", "A2", "A3", "A4", "B1", "C0"]);
+});
+
 Deno.test("portfolio: a run cut short leaves its tail first for the next run; with time for all, the same rows", async () => {
   const holdings = ["A", "B", "C"].map((isin) => holding({ isin, yahoo_symbol: isin }));
   const snapshots: Array<Record<string, unknown>> = [];

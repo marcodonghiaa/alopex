@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Prices: users take turns
+- **Deploy:** `supabase functions deploy sync-prices`. No migration or dashboard change.
+- What changes: the price sync now prices one holding per user in turn instead of all of one user's holdings before the next user's. Before, a user with hundreds of symbols Yahoo can't price came first on every run and used up the time limit, so users after them never got new prices.
+- **Roll back:** deploy the previous sync-prices.
+
 ### Per-user row limits
 - **Migration:** `20270126000000_user_row_caps`. Apply it with `supabase db push --linked`. No function or dashboard change.
 - What changes: each signed-in user can keep at most a set number of rows per table, far above what a household uses: 500,000 transactions, 200,000 spend-history rows, 50,000 Splitwise shares, trades, investment events and net-worth history days, 10,000 Splitwise balances, merchant aliases and budgets, 2,000 rules, payer links and billing overrides, 500 accounts, categories and holdings of each kind. Going over says "You can keep at most 500 portfolio holdings. Delete some before adding more." Before, one account on a shared install could fill the database quota, which makes the database read-only for everyone. The bank, Splitwise and Coinbase syncs are not limited. Rows you already have are kept.

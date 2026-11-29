@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Per-user row limits
+- **Migration:** `20270126000000_user_row_caps`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: each signed-in user can keep at most a set number of rows per table, far above what a household uses: 500,000 transactions, 200,000 spend-history rows, 50,000 Splitwise shares, trades, investment events and net-worth history days, 10,000 Splitwise balances, merchant aliases and budgets, 2,000 rules, payer links and billing overrides, 500 accounts, categories and holdings of each kind. Going over says "You can keep at most 500 portfolio holdings. Delete some before adding more." Before, one account on a shared install could fill the database quota, which makes the database read-only for everyone. The bank, Splitwise and Coinbase syncs are not limited. Rows you already have are kept.
+- **Roll back:** run `supabase/rollbacks/20270126000000_user_row_caps.down.sql`, then `supabase migration repair --status reverted 20270126000000 --linked`.
+
 ### Exchange-rate backfill can't be flooded
 - **Migration:** `20270125000000_fx_backfill_bounds`. Apply it with `supabase db push --linked`, then `supabase functions deploy post-sync`. No dashboard change.
 - What changes: the past-rates backfill that runs first in post-sync only asks for currencies the ECB publishes (what Frankfurter serves), from no earlier than 1999-01-04, at most 50 at a time, and stops after 20 seconds. Before, a signed-in user on a shared install could save Splitwise shares in thousands of made-up currencies and make every post-sync spend its time on them, so categories, flows and transfer pairs stopped for everyone. Rows in other currencies never had a rate and still don't.

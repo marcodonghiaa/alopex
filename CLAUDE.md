@@ -34,6 +34,19 @@ Deno Edge Functions, installer, landing site. Dashboard lives in a separate repo
 - Tests carry a `// protects=… fails_when=…` comment explaining what they guard. Keep it.
 - README and docs claims are tested (`docs-claims.test.js`): if you change behavior a doc describes, update the doc in the same PR.
 - One change per PR. Commit/PR titles: plain sentence, area prefix when useful (`Security: …`, `Subscriptions: …`).
+- Before saying done: run the tests for the area you changed, plus `deno check` if you touched a function. If DB tests skipped (no `RLS_TEST_DATABASE_URL`), say so: CI is the real check.
+
+## Working in sessions
+
+Long sessions re-read their whole history on every step, so keep them short and hand off through files.
+
+- One PR per session. Once a PR is opened, or the user moves to an unrelated task, say so and suggest a fresh session instead of carrying on here.
+- Session start: if `HANDOFF.md` exists, read it first. Delete it once the task it describes is merged.
+- Session end (or before the user clears it): write `HANDOFF.md`, at most 15 lines: goal, branch, done, next step, open decisions. A multi-step plan goes there too, not only in chat.
+- Read narrowly: `grep` first, then Read with offset/limit. Don't read large files whole (`UPGRADING.md`, big migrations, `site/*.html`) unless editing them.
+- Tests while iterating: one file at a time; full `npm test` once before committing. Pipe long output through `tail -n 40`.
+- Subagents only for wide searches where only the conclusion matters. No planner/reviewer agents for small changes.
+- Batch independent tool calls into one message.
 
 ## Compact instructions
 

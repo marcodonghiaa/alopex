@@ -6,15 +6,15 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const site = path.join(__dirname, 'site');
+const site = path.join(__dirname, '..', 'site');
 const pages = fs.readdirSync(site, { recursive: true }).filter((f) => f.endsWith('.html'));
 
 test('no page or the CSP mentions Google Fonts', () => {
   assert.ok(pages.length > 5);
   for (const f of [...pages.map((p) => path.join('site', p)), 'site/copy.js', 'vercel.json']) {
-    assert.doesNotMatch(fs.readFileSync(path.join(__dirname, f), 'utf8'), /fonts\.(googleapis|gstatic)\.com/, f);
+    assert.doesNotMatch(fs.readFileSync(path.join(__dirname, '..', f), 'utf8'), /fonts\.(googleapis|gstatic)\.com/, f);
   }
-  const csp = JSON.parse(fs.readFileSync(path.join(__dirname, 'vercel.json'), 'utf8')).headers
+  const csp = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'vercel.json'), 'utf8')).headers
     .flatMap((h) => h.headers).find((h) => h.key === 'Content-Security-Policy').value;
   assert.match(csp, /font-src 'self'/);
   assert.match(csp, /style-src 'self' 'unsafe-inline'/);

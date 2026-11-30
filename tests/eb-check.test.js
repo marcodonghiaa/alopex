@@ -1,7 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { execFileSync } = require('node:child_process');
-const { checkApplication, exitCode } = require('./eb-check');
+const path = require('node:path');
+const { checkApplication, exitCode } = require('../eb-check');
 
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
 const REJECTED =
@@ -58,7 +59,7 @@ test('a network error does not block setup and names only the error tag', async 
 });
 
 test('main treats a key crypto cannot parse as rejected', async () => {
-  const { main } = require('./eb-check');
+  const { main } = require('../eb-check');
   const result = await main({
     getToken: () => {
       throw new Error('error:1E08010C:DECODER routines::unsupported');
@@ -78,7 +79,7 @@ test('the CLI exits 2 on a key crypto cannot parse, before any network call', ()
   let status = 0;
   try {
     execFileSync(process.execPath, ['eb-check.js'], {
-      cwd: __dirname,
+      cwd: path.join(__dirname, '..'),
       env: { ...process.env, APP_ID: 'x', PRIVATE_KEY: 'garbage' },
       stdio: 'pipe',
     });

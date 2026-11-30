@@ -6,5 +6,4 @@ node_modules/
 !.claude/settings.json
 graphify-out/
 /deno.lock
-sync-log-*.txt
-notify-log-*.txt
+logs/

@@ -11,14 +11,14 @@ Deno Edge Functions, installer, landing site. Dashboard lives in a separate repo
 - `supabase/tests/` — SQL shims used by the DB tests. `supabase/rehearsals/` — migration assertion scripts.
 - `installer/` — `npx create-alopex` (Node). Its README has its own test line.
 - `site/` — static landing page, plain HTML, no build (`site/README.md`).
-- `*.test.js` in repo root — Node tests (`node:test`). `*-db.test.js` and `*-migration.test.js` need Postgres.
+- `tests/*.test.js` — Node tests (`node:test`). `*-db.test.js` and `*-migration.test.js` need Postgres.
 - `UPGRADING.md` — user-facing release notes, newest first. Large: read only the `## Unreleased` section.
 
 ## Commands
 
 - All Node tests: `npm test` (runs one file at a time on purpose: DB tests share one Postgres server).
 - Include DB tests: `RLS_TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/postgres npm test`. Without it they skip.
-- One file: `node --test some-file.test.js`.
+- One file: `node --test tests/some-file.test.js` (run from repo root: tests use repo-relative paths).
 - Edge Functions typecheck: `deno check --frozen --config supabase/functions/deno.json --node-modules-dir=none supabase/functions/*/index.ts`
 - Edge Functions tests: `deno test --frozen --config supabase/functions/deno.json --node-modules-dir=none --allow-env supabase/functions`
 - CI (`.github/workflows/test.yml`) runs all of the above on Postgres 17, Node 22, Deno 2.9.6.

@@ -2,6 +2,7 @@
 import type { Reply } from "../_shared/origins.ts";
 import { errorTag } from "../_shared/log-safe.ts";
 import { type CallerDeps, callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 
 type Answer<T> = PromiseLike<{ data: T; error: unknown }>;
 
@@ -26,7 +27,8 @@ export const deleteAccountHandler = (deps: DeleteAccountDeps) => async (req: Req
   const userId = await callerOrReply(req, deps, json, "delete-account");
   if (userId instanceof Response) return userId;
 
-  const body = await req.json().catch(() => null);
+  const body = await readJson(req);
+  if (body === TOO_LARGE) return json({ error: "Request too large" }, 413);
   if (body?.confirm !== "DELETE") return json({ error: "Type DELETE to confirm" }, 400);
   const password = body?.password;
   if (typeof password !== "string" || !password || password.length > 1024) {
@@ -39,6 +41,14 @@ export const deleteAccountHandler = (deps: DeleteAccountDeps) => async (req: Req
   }
   const email = userData.user?.email;
   if (!email) return json({ error: "This account has no password to confirm with" }, 400);
+  // FN-5: 5 password checks per 15 minutes per user, counted before the sign-in: GoTrue only sees
+  // this function's address, so its own limit doesn't slow a stolen session down.
+  const { data: attempt, error: attemptError } = await deps.rpc("splitwise_attempt", { p_user: userId, p_kind: "delete", p_max: 5, p_window: "15 minutes" });
+  if (attemptError) {
+    console.error(`delete-account: attempt check failed: ${errorTag(attemptError)}`);
+    return json({ error: "Couldn't check your password right now. Try again later." }, 503);
+  }
+  if (attempt !== true) return json({ error: "Too many tries. Wait 15 minutes and try again." }, 429);
   const { data: signedIn, error: passwordError } = await deps.signIn(email, password);
   const checkToken = signedIn?.session?.access_token;
   if (checkToken) {

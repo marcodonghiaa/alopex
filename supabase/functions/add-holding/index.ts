@@ -12,6 +12,7 @@
 import { serveWithCors } from "../_shared/origins.ts";
 import { asUser, serviceClient, userCaller } from "../_shared/clients.ts";
 import { callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 import { errorTag } from "../_shared/log-safe.ts";
 import { fetchRateToEur } from "../_shared/fx-rates.ts";
 import { latestRate } from "../_shared/prices.ts";
@@ -165,12 +166,10 @@ Deno.serve(serveWithCors(async (req, json) => {
   if (userId instanceof Response) return userId;
   const userClient = asUser(req.headers.get("Authorization")!);
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: "Invalid JSON body" }, 400);
-  }
+  const read = await readJson(req);
+  if (read === TOO_LARGE) return json({ error: "Request too large" }, 413);
+  if (read === null) return json({ error: "Invalid JSON body" }, 400);
+  const body = read as unknown;
   const parsed = parseHoldingRequest(body);
   if (typeof parsed === "string") return json({ error: parsed }, 400);
 

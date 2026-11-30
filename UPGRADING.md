@@ -10,6 +10,47 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Notifications go only to the browsers' push services
+- **Migration:** `20270131000000_push_service_hosts`. Apply it with `supabase db push --linked`, then `supabase functions deploy notify`. No dashboard change.
+- What changes: a notification subscription is stored and sent to only on a browser push service: `fcm.googleapis.com` (Chrome, Edge on Android and most Chromium browsers), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari and iPhone home-screen apps) or `*.notify.windows.com` (Edge on Windows). Before, any web address passed, including names that point at internal addresses (for example `169.254.169.254.nip.io`), so the hourly notify job could be made to call into the network your functions run in. Subscriptions on any other host could never get a notification and are deleted; turn check-ins on again on that device if it was a browser not listed here.
+- **Roll back:** deploy the previous notify, then run `supabase/rollbacks/20270131000000_push_service_hosts.down.sql`, then `supabase migration repair --status reverted 20270131000000 --linked`.
+
+### Request bodies are capped before they are read
+- **Deploy:** `supabase functions deploy parse-statement start-bank-consent list-banks add-holding complete-bank-consent delete-account reapply-rules splitwise-connect sync-splitwise`. No migration or dashboard change.
+- What changes: every function the dashboard calls reads at most 16 KB of request (parse-statement: the PDF plus 64 KB) and answers "Request too large" (413) past it, without reading the rest, also when the size isn't announced up front. Before, a signed-in user could post hundreds of megabytes and tie up the project's Edge Functions.
+- **Roll back:** deploy the previous functions.
+
+### Deleting your account: limited password tries
+- **Migration:** `20270130000000_delete_attempts`. Apply it with `supabase db push --linked` **before** `supabase functions deploy delete-account` (function first: every account deletion answers "Couldn't check your password right now" until the migration is in). No dashboard change.
+- What changes: deleting your account allows 5 password checks per 15 minutes; after that it says "Too many tries. Wait 15 minutes and try again." Before, someone holding a stolen session could guess the password there without limit (Supabase Auth's own limit only sees the Edge Function's address), and a hit deletes the account for good.
+- **Roll back:** deploy the previous delete-account, then run `supabase/rollbacks/20270130000000_delete_attempts.down.sql`, then `supabase migration repair --status reverted 20270130000000 --linked`.
+
+### Installer checks the code it downloads
+- **Installer:** reaches you with the next `npx create-alopex@latest`. No migration or function change.
+- What changes: each installer release carries the sha256 of the backend and dashboard release downloads, and refuses (before unpacking anything) a download that doesn't match: "The download of ... does not match the release this installer was published with. Nothing was installed." Before, whoever could move or re-push a release tag on GitHub chose the code every install ran, with your Supabase secret key and Enable Banking key in hand. With `ALOPEX_REF` (for example `main`) or a fork set, there is no published checksum: it says "not checked" and goes on.
+- **Maintainers:** after tagging `v<version>` on both repos, run `npm run checksums` in `installer/` and commit `package.json` before `npm publish` (which re-checks).
+- **Roll back:** use the previous installer: `npx create-alopex@<previous version>`.
+
+### AI categories: users take turns
+- **Deploy:** `supabase functions deploy post-sync`. No migration or dashboard change.
+- What changes: the AI steps after a sync (categories, transaction types, Splitwise shares) now send one batch per user in turn instead of all of one user's rows before the next user's. Before, a user on a shared install with thousands of uncategorized rows (for example added by hand) used up the AI time limit on every run, on the owner's Gemini key, while other users' rows waited.
+- **Roll back:** deploy the previous post-sync.
+
+### Notifications: a device can't be taken over by its address alone
+- **Migration:** `20270129000000_claim_push_proof`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: when someone turns on check-ins on a browser another account had registered, the device moves to them only if their browser holds that same subscription (it sends the same keys, as it does when you just switch accounts on one browser). Before, anyone who learned a device's push address could move it to their account, so that device got their notifications and stopped getting yours. Turning check-ins on again on your own device works as before.
+- **Roll back:** run `supabase/rollbacks/20270129000000_claim_push_proof.down.sql`, then `supabase migration repair --status reverted 20270129000000 --linked`.
+
+### The public key can't reach any table
+- **Migration:** `20270128000000_revoke_anon_table_grants`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: nothing you can see. The public (anon/publishable) key no longer has any privilege on the app's tables and views, also for tables added later, and signed-in users keep only read, add, change and delete (no TRUNCATE, REFERENCES or TRIGGER). Before, the older tables (accounts, transactions, push subscriptions and others) still had Supabase's default grants for the public key, so row-level security was the only thing keeping them closed. The sign-in page only talks to Supabase Auth, and the two-step check still runs. If you added your own table that the public key should read, grant it again: `grant select on public.<table> to anon;`.
+- **Roll back:** run `supabase/rollbacks/20270128000000_revoke_anon_table_grants.down.sql`, then `supabase migration repair --status reverted 20270128000000 --linked`.
+
+### Exchange-rate helper pins its search_path
+- **Migration:** `20270127000000_fx_rate_to_eur_search_path`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: nothing you can see. `fx_rate_to_eur` now runs with an empty `search_path`, like every other function here, so the Supabase advisor's "Function Search Path Mutable" warning for it goes away.
+- **Roll back:** run `supabase/rollbacks/20270127000000_fx_rate_to_eur_search_path.down.sql`, then `supabase migration repair --status reverted 20270127000000 --linked`.
+
 ### Prices: users take turns
 - **Deploy:** `supabase functions deploy sync-prices`. No migration or dashboard change.
 - What changes: the price sync now prices one holding per user in turn instead of all of one user's holdings before the next user's. Before, a user with hundreds of symbols Yahoo can't price came first on every run and used up the time limit, so users after them never got new prices.

@@ -7,6 +7,7 @@
 import { errorTag } from "./log-safe.ts";
 import type { Reply } from "./origins.ts";
 import { type CallerDeps, callerOrReply } from "./caller.ts";
+import { readJson, TOO_LARGE } from "./body.ts";
 import { personName, type SplitwiseClient, SplitwiseAuthError, SplitwiseProRequiredError, SplitwiseRateLimitError } from "./splitwise-api.ts";
 
 const MAX_BODY = 16 * 1024;
@@ -23,13 +24,10 @@ export const connectHandler = (deps: ConnectDeps) => async (req: Request, json: 
   const userId = await callerOrReply(req, deps, json, "splitwise-connect");
   if (userId instanceof Response) return userId;
 
-  const raw = await req.text().catch(() => "");
-  if (raw.length > MAX_BODY) return json({ error: "Request too large" }, 413);
-  let body: Record<string, unknown> | null = null;
-  try {
-    body = JSON.parse(raw);
-  } catch { /* not JSON */ }
-  if (typeof body !== "object" || body === null) return json({ error: "Send your API key and consent" }, 400);
+  const read = await readJson(req, MAX_BODY);
+  if (read === TOO_LARGE) return json({ error: "Request too large" }, 413);
+  if (typeof read !== "object" || read === null) return json({ error: "Send your API key and consent" }, 400);
+  const body = read as Record<string, unknown>;
 
   if (body.disconnect === true) {
     const { data, error } = await deps.rpc("splitwise_disconnect", { p_user: userId, p_delete_data: body.deleteData === true });

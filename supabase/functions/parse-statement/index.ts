@@ -14,7 +14,8 @@ import { serveWithCors } from "../_shared/origins.ts";
 import { serviceClient, userCaller } from "../_shared/clients.ts";
 import { callerOrReply } from "../_shared/caller.ts";
 import { errorTag } from "../_shared/log-safe.ts";
-import { geminiRequest, parseStatementRequest, statementAttemptRefusal, statementReply } from "../_shared/statement-pdf.ts";
+import { geminiRequest, MAX_PDF_BASE64, parseStatementRequest, statementAttemptRefusal, statementReply } from "../_shared/statement-pdf.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 import { DEFAULT_GEMINI_MODEL, geminiFetch } from "../_shared/gemini.ts";
 
 const TIMEOUT_MS = 90_000;
@@ -31,12 +32,10 @@ Deno.serve(serveWithCors(async (req, json) => {
     return json({ error: "PDF import needs the GEMINI_API_KEY secret on the Edge Functions" }, 503);
   }
 
-  let body: unknown;
-  try {
-    body = await req.json();
-  } catch {
-    return json({ error: "Invalid JSON body" }, 400);
-  }
+  // The PDF's base64 plus a little JSON around it.
+  const body = await readJson(req, MAX_PDF_BASE64 + 64 * 1024);
+  if (body === TOO_LARGE) return json({ error: "Request too large" }, 413);
+  if (body === null) return json({ error: "Invalid JSON body" }, 400);
   const parsed = parseStatementRequest(body);
   if (typeof parsed === "string") return json({ error: parsed }, 400);
   // Counted only for well-formed requests, right before the Gemini call (migration 20270113000000).

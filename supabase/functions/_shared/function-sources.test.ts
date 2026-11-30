@@ -67,3 +67,10 @@ Deno.test("no function reads the legacy keys itself: clients.ts picks the secret
 Deno.test("list-banks gives Enable Banking a timeout", () => {
   assertEquals(/signal: ebTimeout\(\)/.test(listBanks), true);
 });
+
+// FN-6: a body is read through readJson (_shared/body.ts), capped before it is parsed. Only the
+// cron functions, which need the secret key first, still read their small bodies directly.
+Deno.test("user functions read their body only through the capped readJson", () => {
+  const cron = ["notify/index.ts", "post-sync/index.ts", "sync-bank/handler.ts"];
+  assertEquals(offenders(/\breq\.(json|text|arrayBuffer|formData|blob)\(/).filter((f) => !cron.includes(f)), []);
+});

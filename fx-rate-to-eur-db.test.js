@@ -24,9 +24,10 @@ test('fx_rate_to_eur', { skip }, async (t) => {
     assert.strictEqual(rate('null', "'2026-03-01'"), 'null');
   });
 
-  await t.test('stays inlinable: plain SQL, stable, no SET clause', () => {
+  // 20270127000000 (DB-3) pins its search_path, which gives up inlining (measured at a few percent).
+  await t.test('plain SQL, stable, runs as the caller, search_path pinned', () => {
     assert.strictEqual(admin(`select p.prolang = (select oid from pg_language where lanname = 'sql') and p.provolatile = 's'
-      and p.proconfig is null and not p.prosecdef from pg_proc p where p.oid = 'public.fx_rate_to_eur(text, date)'::regprocedure`), 't');
+      and p.proconfig = '{"search_path=\\"\\""}' and not p.prosecdef from pg_proc p where p.oid = 'public.fx_rate_to_eur(text, date)'::regprocedure`), 't');
   });
 
   await t.test('rollback removes it; re-apply works', () => {

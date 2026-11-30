@@ -3,6 +3,7 @@ import type { Db } from "../_shared/batch-update.ts";
 import type { Reply } from "../_shared/origins.ts";
 import { errorTag } from "../_shared/log-safe.ts";
 import { type CallerDeps, callerOrReply } from "../_shared/caller.ts";
+import { readJson, TOO_LARGE } from "../_shared/body.ts";
 import { PartialApplyError, reapplyRules } from "../_shared/reapply-rules.ts";
 import type { Rule } from "../_shared/rules.ts";
 
@@ -37,13 +38,8 @@ export const reapplyHandler = (deps: Deps) => async (req: Request, json: Reply):
   if (userId instanceof Response) return userId;
 
   // The real body is a few hundred bytes: refuse a large one before reading or parsing it.
-  if (Number(req.headers.get("Content-Length") ?? 0) > MAX_BODY) return json({ error: "Request too large" }, 413);
-  const raw = await req.text().catch(() => "");
-  if (raw.length > MAX_BODY) return json({ error: "Request too large" }, 413);
-  let body = null; // anything but { apply: true } is a preview
-  try {
-    body = JSON.parse(raw);
-  } catch { /* not JSON: a preview */ }
+  const body = await readJson(req, MAX_BODY); // anything but { apply: true } is a preview
+  if (body === TOO_LARGE) return json({ error: "Request too large" }, 413);
   const retired = retiredFrom(body);
   if (retired === null) return json({ error: "That rule can't be checked" }, 400);
   try {

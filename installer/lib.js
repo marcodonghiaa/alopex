@@ -89,6 +89,28 @@ function nodeTooOld(version, min = 20) {
 
 // GitHub serves any branch as a .tar.gz, so the install needs neither git nor a GitHub account.
 const tarballUrl = (repo, ref) => `https://codeload.github.com/${repo}/tar.gz/${encodeURIComponent(ref)}`;
+// The repos a release downloads (ALOPEX_*_REPO can point at a fork).
+const REPOS = { backend: 'marcodonghiaa/alopex', dashboard: 'marcodonghiaa/alopex-web' };
+
+const sha256 = (buf) => require('crypto').createHash('sha256').update(buf).digest('hex');
+// FN-3: whoever can move or re-push a release tag would otherwise choose the code every install
+// runs. `npm run checksums` (the release step, checked again by prepublishOnly) writes each
+// tarball's sha256 into package.json, which npm's own integrity covers. A download that doesn't
+// match is refused before it is unpacked. Only a repo or ref chosen by hand (a fork,
+// ALOPEX_REF=main) may have no checksum: then it is unpacked with a warning.
+function tarballCheck(archive, { pkg, repo, ref, chosen = false }) {
+  const t = pkg && pkg.tarballs;
+  const expected = t && t.ref === ref && t.sha256 && t.sha256[repo];
+  if (!expected) {
+    return chosen
+      ? { warn: `${repo} at ${ref} is not checked: this installer only knows the checksums of its own release.` }
+      : { error: `This installer has no checksum for ${repo} at ${ref}, so it won't run that code. Use the published installer: npx create-alopex@latest` };
+  }
+  if (sha256(archive) !== expected) {
+    return { error: `The download of ${repo} at ${ref} does not match the release this installer was published with. Nothing was installed. Try again later, and if it keeps happening, report it at https://github.com/${REPOS.backend}/issues` };
+  }
+  return {};
+}
 
 // A path pasted or dragged into a terminal: macOS adds backslash escapes or quotes, ~ means home.
 function cleanPath(input, home) {
@@ -214,4 +236,4 @@ const intro = (app, updating) =>
     ? `Updating ${app}: keeps your settings, applies what's new (a few minutes).`
     : `${app} setup: about 30 minutes the first time, most of it on Enable Banking's site.`;
 
-module.exports = { orgsAfterCreate, loginProblem, banner, intro, projectProblem, doneLine, USAGE, startup, parseArgs, installRoot, checkGeminiKey,  cleanPath, secretsEnv, pickAlias, refFromUrl, projectEnv, pickKeys, vaultSql, authConfigToml, remotePasswordLength, MIN_PASSWORD, vercelUrl, projectSlug, nodeTooOld, tarballUrl, sqlString };
+module.exports = { orgsAfterCreate, loginProblem, banner, intro, projectProblem, doneLine, USAGE, startup, parseArgs, installRoot, checkGeminiKey,  cleanPath, secretsEnv, pickAlias, refFromUrl, projectEnv, pickKeys, vaultSql, authConfigToml, remotePasswordLength, MIN_PASSWORD, vercelUrl, projectSlug, nodeTooOld, tarballUrl, sqlString, REPOS, sha256, tarballCheck };

@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./.env)",
+      "Read(./*.pem)",
+      "Read(./logs/**)",
+      "Read(./node_modules/**)",
+      "Read(./supabase/functions/deno.lock)"
+    ]
+  }
+}

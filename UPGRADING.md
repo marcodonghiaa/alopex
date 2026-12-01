@@ -11,7 +11,7 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 ## Unreleased
 
 ### Coinbase coins with no price are named on the Crypto page
-- **Migration:** `20270201000000_coinbase_unpriced`. Apply it with `supabase db push --linked` **before** `supabase functions deploy sync-prices` (function first: the Coinbase step fails until the migration is in, while crypto prices still update). Then update the dashboard.
+- **Migration:** `20270201000000_coinbase_unpriced`. Apply it with `supabase db push --linked` **before** `supabase functions deploy sync-prices` (if the function goes first, its Coinbase step fails until the migration is in; crypto prices still update). Then update the dashboard.
 - What changes: a coin Coinbase holds for you that Alopex has no price for (and cash such as EUR held at Coinbase) was left out of crypto and net worth with only a line in the function log. The Crypto page now says "N Coinbase coins not priced" and names them. 16 more common coins are priced (NEAR, ARB, OP, APT, SUI, FIL, ICP, HBAR, ALGO, XTZ, TRX, MKR, LDO, GRT, PEPE, CRV).
 - **Roll back:** deploy the previous sync-prices, then run `supabase/rollbacks/20270201000000_coinbase_unpriced.down.sql`, then `supabase migration repair --status reverted 20270201000000 --linked`.
 

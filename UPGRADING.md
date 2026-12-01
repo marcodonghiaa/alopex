@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Coinbase coins with no price are named on the Crypto page
+- **Migration:** `20270202000000_coinbase_unpriced`. Apply it with `supabase db push --linked` **before** `supabase functions deploy sync-prices` (if the function goes first, its Coinbase step fails until the migration is in; crypto prices still update). Then update the dashboard.
+- What changes: a coin Coinbase holds for you that Alopex has no price for (and cash such as EUR held at Coinbase) was left out of crypto and net worth with only a line in the function log. The Crypto page now says "N Coinbase coins not priced" and names them. 16 more common coins are priced (NEAR, ARB, OP, APT, SUI, FIL, ICP, HBAR, ALGO, XTZ, TRX, MKR, LDO, GRT, PEPE, CRV).
+- **Roll back:** deploy the previous sync-prices, then run `supabase/rollbacks/20270202000000_coinbase_unpriced.down.sql`, then `supabase migration repair --status reverted 20270202000000 --linked`.
+
 ### Removing an authenticator is checked on the server
 - **Migration:** `20270201000000_mfa_removal_needs_proof`. Apply it with `supabase db push --linked`, then `supabase functions deploy remove-authenticator delete-account`, then update the dashboard (it removes authenticators through the new function; until it is updated, removing one fails and nothing is removed).
 - What changes: removing a two-step sign-in authenticator needs your password or a fresh code, checked by the `remove-authenticator` function (5 tries per 15 minutes, shared with account deletion). The database refuses any other removal of a set-up authenticator, including Supabase Auth's own and the Supabase dashboard's "remove factor". Before, the dashboard asked, but the check ran in the browser: someone holding a stolen signed-in session could call Supabase Auth directly and turn two-step sign-in off. Proving it with a code signs out your other devices still waiting at the code step, as signing in with a code does. Keep "Require current password when changing password" on in Supabase Auth (see above), or a stolen session could set a new password and use that. Lost every authenticator? See "Lost your phone?" below.

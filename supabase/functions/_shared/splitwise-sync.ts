@@ -52,6 +52,7 @@ export type Classified =
 // Like the dashboard's suggestCategory (src/lib/import/suggest-category.ts) for the category column
 // of a Splitwise file: an app category by name, else the first keyword group. Only the groups a
 // share can have; the dashboard has more (Taxes, Income, Transfer) and defaults to Others.
+// Keep the two in step: both repos test the same Splitwise categories (H113, splitwise-sync.test.ts).
 const KEYWORDS: Array<[string, RegExp]> = [
   ["Groceries", /\b(grocer|supermerc|spesa|market)/],
   ["Dine Out", /\b(restaurant|ristorant|dining|bar\b|cafe|caffe|pizz|takeaway)/],

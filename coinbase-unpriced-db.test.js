@@ -1,12 +1,12 @@
 // H045: the price sync keeps each owner's unpriced Coinbase coins in coinbase_unpriced
-// (20270201000000_coinbase_unpriced) so the Crypto page can say they are left out of the totals.
+// (20270202000000_coinbase_unpriced) so the Crypto page can say they are left out of the totals.
 // Real Postgres, every migration. Needs psql and RLS_TEST_DATABASE_URL.
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const { fullChainDb, skip } = require('./full-chain-db');
 
-const NAME = '20270201000000_coinbase_unpriced';
+const NAME = '20270202000000_coinbase_unpriced';
 const A = 'aaaaaaaa-0000-0000-0000-000000000001';
 const B = 'bbbbbbbb-0000-0000-0000-000000000002';
 

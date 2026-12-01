@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Coinbase coins with no price are named on the Crypto page
+- **Migration:** `20270201000000_coinbase_unpriced`. Apply it with `supabase db push --linked` **before** `supabase functions deploy sync-prices` (function first: the Coinbase step fails until the migration is in, while crypto prices still update). Then update the dashboard.
+- What changes: a coin Coinbase holds for you that Alopex has no price for (and cash such as EUR held at Coinbase) was left out of crypto and net worth with only a line in the function log. The Crypto page now says "N Coinbase coins not priced" and names them. 16 more common coins are priced (NEAR, ARB, OP, APT, SUI, FIL, ICP, HBAR, ALGO, XTZ, TRX, MKR, LDO, GRT, PEPE, CRV).
+- **Roll back:** deploy the previous sync-prices, then run `supabase/rollbacks/20270201000000_coinbase_unpriced.down.sql`, then `supabase migration repair --status reverted 20270201000000 --linked`.
+
 ### Notifications go only to the browsers' push services
 - **Migration:** `20270131000000_push_service_hosts`. Apply it with `supabase db push --linked`, then `supabase functions deploy notify`. No dashboard change.
 - What changes: a notification subscription is stored and sent to only on a browser push service: `fcm.googleapis.com` (Chrome, Edge on Android and most Chromium browsers), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari and iPhone home-screen apps) or `*.notify.windows.com` (Edge on Windows). Before, any web address passed, including names that point at internal addresses (for example `169.254.169.254.nip.io`), so the hourly notify job could be made to call into the network your functions run in. Subscriptions on any other host could never get a notification and are deleted; turn check-ins on again on that device if it was a browser not listed here.

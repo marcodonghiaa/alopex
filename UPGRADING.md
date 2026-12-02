@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Net Worth loads faster
+- **Migration:** `20270203000000_net_worth_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it reads the three tables as before until the migration is in).
+- What changes: the daily net worth view gives the same numbers but no longer re-reads all your history for every day, so it stays fast as history grows (a year of daily snapshots went from ~1.4 s to ~70 ms, three years from ~30 s, which hit the 8 s request limit and failed, to ~0.24 s). The Net Worth page asks for its three sources in one request (new function `net_worth_series()`) instead of paging each.
+- **Roll back:** deploy the previous dashboard, then run `supabase/rollbacks/20270203000000_net_worth_fast.down.sql`, then `supabase migration repair --status reverted 20270203000000 --linked`.
+
 ### Coinbase coins with no price are named on the Crypto page
 - **Migration:** `20270202000000_coinbase_unpriced`. Apply it with `supabase db push --linked` **before** `supabase functions deploy sync-prices` (if the function goes first, its Coinbase step fails until the migration is in; crypto prices still update). Then update the dashboard.
 - What changes: a coin Coinbase holds for you that Alopex has no price for (and cash such as EUR held at Coinbase) was left out of crypto and net worth with only a line in the function log. The Crypto page now says "N Coinbase coins not priced" and names them. 16 more common coins are priced (NEAR, ARB, OP, APT, SUI, FIL, ICP, HBAR, ALGO, XTZ, TRX, MKR, LDO, GRT, PEPE, CRV).

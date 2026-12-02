@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Portfolio and Crypto load faster
+- **Migration:** `20270204000000_holding_performance_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it asks for each Return line day on its own until the migration is in).
+- What changes: `holding_performance()` gives the same rows but finds each holding's prices with index lookups instead of sorting all your price history on every call (five years of daily prices over 50 holdings and 25 coins went from ~1 s to ~14 ms per call). New function `holding_performance_days()` answers all the days of the Return line in one request instead of ~20, and a new index on `crypto_snapshots` serves the coin lookups.
+- **Roll back:** deploy the previous dashboard, then run `supabase/rollbacks/20270204000000_holding_performance_fast.down.sql`, then `supabase migration repair --status reverted 20270204000000 --linked`.
+
 ### Net Worth loads faster
 - **Migration:** `20270203000000_net_worth_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it reads the three tables as before until the migration is in).
 - What changes: the daily net worth view gives the same numbers but no longer re-reads all your history for every day, so it stays fast as history grows (a year of daily snapshots went from ~1.4 s to ~70 ms, three years from ~30 s, which hit the 8 s request limit and failed, to ~0.24 s). The Net Worth page asks for its three sources in one request (new function `net_worth_series()`) instead of paging each.

@@ -5,3 +5,9 @@ node_modules/
 .claude/
 graphify-out/
 /deno.lock
+
+# local runtime output (not code)
+last-sync.json
+logs/
+launchd-backup/
+.alopex-patches/

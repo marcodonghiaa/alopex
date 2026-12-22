@@ -75,3 +75,15 @@ Deno.test("a charge with a different remittance merchant is not paired", () => {
   const credit = refund({ amount: 51.97, creditor_name: null, remittance_info: "Refund from Booking.com", booking_date: "2026-07-03" });
   assertEquals(matchRefunds([debit, credit]).length, 0);
 });
+
+// protects=one row's date never changes other pairs; fails_when=an unreadable date reaches the sort (it compares as NaN, so rows around it stay unsorted)
+for (const booking_date of ["infinity", "-infinity", "5874897-12-31", null]) {
+  Deno.test(`a row dated ${booking_date} in another account doesn't change which charge a refund pairs with`, () => {
+    const late = row({ entry_reference: "late", booking_date: "2026-10-03" });
+    const early = row({ entry_reference: "early", booking_date: "2026-10-01" });
+    const bad = row({ account_uid: "other", entry_reference: "bad", booking_date } as Partial<RefundRow>);
+    const badCredit = refund({ account_uid: "other", entry_reference: "badCredit", booking_date } as Record<string, unknown>);
+    const pairs = matchRefunds([late, bad, early, refund({ entry_reference: "r2", booking_date: "2026-10-06" }), badCredit, refund()]);
+    assertEquals(pairs.map((p) => [p.debit.entry_reference, p.credit.entry_reference]), [["late", "r1"], ["early", "r2"]]);
+  });
+}

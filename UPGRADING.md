@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Changing a quantity keeps the euro value when no exchange rate is stored
+- **Migration:** `20270206000000_holding_quantity_keeps_eur`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: changing how much you hold of a coin or a non-EUR stock while the database had no exchange rate for it saved today's euro value as empty, even over a good one, so the holding dropped out of net worth. `set_holding_quantity` now uses the rate from that holding's last euro value. This is an estimate until the next price sync. A holding that never had a euro value still shows none, and a quantity of 0 is always 0 EUR.
+- **Roll back:** run `supabase/rollbacks/20270206000000_holding_quantity_keeps_eur.down.sql`, then `supabase migration repair --status reverted 20270206000000 --linked`.
+
 ### Portfolio and Crypto load faster
 - **Migration:** `20270204000000_holding_performance_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it asks for each Return line day on its own until the migration is in).
 - What changes: `holding_performance()` gives the same rows but finds each holding's prices with index lookups instead of sorting all your price history on every call (five years of daily prices over 50 holdings and 25 coins went from ~1 s to ~14 ms per call). New function `holding_performance_days()` answers all the days of the Return line in one request instead of ~20, and a new index on `crypto_snapshots` serves the coin lookups.

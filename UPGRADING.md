@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Splitwise: equal expenses in a CSV file are all imported
+- **Migration:** `20270207000000_splitwise_import_one_to_one`. Apply it with `supabase db push --linked`, then `supabase functions deploy sync-splitwise`.
+- What changes: an expense the sync already has now hides one equal row of a CSV file, not all of them (two equal coffees on one day, one of them synced: the second is imported). Not covered yet: for a group that already has expenses here, the dashboard's import page leaves out rows dated before the newest one when they look like a synced expense, and `apply_splitwise_corrections` does the same, so older rows skipped before do not come back by importing the file again. "Sync now" pressed too soon says "Please wait a minute before trying again.", since the last try may have failed. The rollback of `20261213000000_splitwise_api_sync` no longer fails when a person has balances in several currencies in one group: it keeps one (EUR first, otherwise the largest) and deletes the others; to get them back, apply that migration and the later Splitwise ones again, then import the group's CSV file.
+- **Roll back:** deploy the previous `sync-splitwise` (only the message differs), run `supabase/rollbacks/20270207000000_splitwise_import_one_to_one.down.sql`, then `supabase migration repair --status reverted 20270207000000 --linked`.
+
 ### Portfolio and Crypto load faster
 - **Migration:** `20270204000000_holding_performance_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it asks for each Return line day on its own until the migration is in).
 - What changes: `holding_performance()` gives the same rows but finds each holding's prices with index lookups instead of sorting all your price history on every call (five years of daily prices over 50 holdings and 25 coins went from ~1 s to ~14 ms per call). New function `holding_performance_days()` answers all the days of the Return line in one request instead of ~20, and a new index on `crypto_snapshots` serves the coin lookups.

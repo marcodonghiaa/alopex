@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Undoing "not a payback" brings the payer's link back
+- **Migration:** `20270208000000_payback_leftovers`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after.
+- What changes: answering "not a payback" deletes the saved link between that payer and a person. Undoing the answer now restores that link, unless you linked the payer again in the meantime. Settling a split by hand now waits for a payback that is being recorded at the same moment (and the other way round), so a refund is never counted by both. Payments answered "not a payback" before the migration remember no link, so undoing those still leaves the payer unlinked.
+- **Roll back:** run `supabase/rollbacks/20270208000000_payback_leftovers.down.sql`, then `supabase migration repair --status reverted 20270208000000 --linked`. Links remembered for undo are lost.
+
 ### Portfolio and Crypto load faster
 - **Migration:** `20270204000000_holding_performance_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it asks for each Return line day on its own until the migration is in).
 - What changes: `holding_performance()` gives the same rows but finds each holding's prices with index lookups instead of sorting all your price history on every call (five years of daily prices over 50 holdings and 25 coins went from ~1 s to ~14 ms per call). New function `holding_performance_days()` answers all the days of the Return line in one request instead of ~20, and a new index on `crypto_snapshots` serves the coin lookups.

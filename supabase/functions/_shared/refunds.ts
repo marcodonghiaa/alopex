@@ -35,9 +35,12 @@ const dayOf = (r: RefundRow) => Date.parse(r.booking_date);
 const ref = (r: RefundRow): Ref => ({ account_uid: r.account_uid, entry_reference: r.entry_reference });
 
 export function matchRefunds(rows: RefundRow[]): Array<{ debit: Ref; credit: Ref }> {
+  // Rows with no readable date can't pair, and one in a sort (NaN) leaves the rows around it unsorted,
+  // which would change other accounts' pairs.
+  const usable = rows.filter((r) => Number.isFinite(dayOf(r)) && merchantOf(r));
   const byDate = (a: RefundRow, b: RefundRow) => dayOf(a) - dayOf(b);
-  const debits = rows.filter((r) => r.credit_debit_indicator === "DBIT" && merchantOf(r)).sort(byDate);
-  const credits = rows.filter((r) => r.credit_debit_indicator === "CRDT" && merchantOf(r)).sort(byDate);
+  const debits = usable.filter((r) => r.credit_debit_indicator === "DBIT").sort(byDate);
+  const credits = usable.filter((r) => r.credit_debit_indicator === "CRDT").sort(byDate);
   const used = new Set<RefundRow>();
   const pairs = [];
 

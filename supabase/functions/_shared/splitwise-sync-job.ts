@@ -235,7 +235,7 @@ export const syncNowHandler = (deps: HandlerDeps) => async (req: Request, json: 
     console.error(`sync-splitwise: attempt check failed: ${errorTag(attempt.error)}`);
     return json({ error: "Couldn't sync with Splitwise. Try again later." }, 502);
   }
-  if (attempt.data !== true) return json({ error: "Synced a moment ago. Try again in a minute." }, 429);
+  if (attempt.data !== true) return json({ error: "Please wait a minute before trying again." }, 429);
   const { data, error } = await deps.db.from("splitwise_connections").select(CONNECTION_COLS).eq("user_id", userId).limit(1);
   if (error) {
     console.error(`sync-splitwise: connection read failed: ${errorTag(error)}`);

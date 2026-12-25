@@ -3,6 +3,10 @@
 -- list are undone (see below). Shares the sync already wrote stay as ordinary Splitwise shares
 -- (they keep counting), without their Splitwise ids.
 -- Balances from the API are deleted: import the group's file again to see them.
+-- Before this migration a person had one balance per group, whatever the currency. So only one is
+-- kept (EUR first, otherwise the largest). The others are deleted; to get them back, apply this
+-- migration and the later Splitwise ones again, then import the group's CSV file (without them the
+-- table has no room for a second currency).
 select cron.unschedule(jobname) from cron.job where jobname = 'sync-splitwise';
 
 delete from public.splitwise_connections; -- the trigger deletes each Vault secret
@@ -53,6 +57,19 @@ $$;
 drop table if exists public.splitwise_review;
 
 delete from public.splitwise_balances where basis = 'api';
+-- One currency per person and group, then one own row per group: the keys below allow no more.
+delete from public.splitwise_balances b
+ using (select ctid as row_ctid,
+               row_number() over (partition by user_id, group_name, person
+                                  order by (currency = 'EUR') desc, abs(balance) desc, currency) as n
+          from public.splitwise_balances) k
+ where b.ctid = k.row_ctid and k.n > 1;
+delete from public.splitwise_balances b
+ using (select ctid as row_ctid,
+               row_number() over (partition by user_id, group_name
+                                  order by (currency = 'EUR') desc, abs(balance) desc, currency) as n
+          from public.splitwise_balances where is_me) k
+ where b.ctid = k.row_ctid and k.n > 1;
 alter table public.splitwise_balances drop constraint if exists splitwise_balances_basis_check;
 alter table public.splitwise_balances
   add constraint splitwise_balances_basis_check check (basis in ('group', 'pairwise'));

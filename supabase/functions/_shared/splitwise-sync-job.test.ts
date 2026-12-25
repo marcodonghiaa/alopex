@@ -299,7 +299,7 @@ Deno.test("handler: Sync now and preview each take their once-a-minute attempt b
   const s = setup({ connections: [conn({ last_synced_at: null })] });
   assertEquals((await call(handler(s), user({}))).status, 200);
   const again = await call(handler(s), user({}));
-  assertEquals([again.status, again.body.error], [429, "Synced a moment ago. Try again in a minute."]);
+  assertEquals([again.status, again.body.error], [429, "Please wait a minute before trying again."]);
   assertEquals((await call(handler(s), user({ preview: true }))).status, 200); // its own allowance
   assertEquals((await call(handler(s), user({ preview: true }))).status, 429);
   assertEquals(s.asked.length, 2);
@@ -310,7 +310,8 @@ Deno.test("handler: Sync now and preview each take their once-a-minute attempt b
   // A failed sync used its attempt too.
   const failed = setup({ connections: [conn({ last_synced_at: null })], expenses: new TypeError("network") });
   assertEquals((await call(handler(failed), user({}))).status, 502);
-  assertEquals((await call(handler(failed), user({}))).status, 429);
+  const retry = await call(handler(failed), user({}));
+  assertEquals([retry.status, retry.body.error], [429, "Please wait a minute before trying again."]); // nothing synced
   assertEquals(failed.asked.length, 1);
   // The check itself failing stops the sync too.
   const down = setup({ attemptError: { code: "57014" } });

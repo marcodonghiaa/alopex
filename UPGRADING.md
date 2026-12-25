@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Undoing "not a payback" brings the payer's link back
+- **Migration:** `20270208000000_payback_leftovers`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after.
+- What changes: answering "not a payback" deletes the saved link between that payer and a person. Undoing the answer now restores that link, unless you linked the payer again in the meantime. Settling a split by hand now waits for a payback that is being recorded at the same moment (and the other way round), so a refund is never counted by both. Payments answered "not a payback" before the migration remember no link, so undoing those still leaves the payer unlinked.
+- **Roll back:** run `supabase/rollbacks/20270208000000_payback_leftovers.down.sql`, then `supabase migration repair --status reverted 20270208000000 --linked`. Links remembered for undo are lost.
+
 ### Splitwise: equal expenses in a CSV file are all imported
 - **Migration:** `20270207000000_splitwise_import_one_to_one`. Apply it with `supabase db push --linked`, then `supabase functions deploy sync-splitwise`.
 - What changes: an expense the sync already has now hides one equal row of a CSV file, not all of them (two equal coffees on one day, one of them synced: the second is imported). Not covered yet: for a group that already has expenses here, the dashboard's import page leaves out rows dated before the newest one when they look like a synced expense, and `apply_splitwise_corrections` does the same, so older rows skipped before do not come back by importing the file again. "Sync now" pressed too soon says "Please wait a minute before trying again.", since the last try may have failed. The rollback of `20261213000000_splitwise_api_sync` no longer fails when a person has balances in several currencies in one group: it keeps one (EUR first, otherwise the largest) and deletes the others; to get them back, apply that migration and the later Splitwise ones again, then import the group's CSV file.

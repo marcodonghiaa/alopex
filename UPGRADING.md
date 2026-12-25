@@ -15,6 +15,16 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 - What changes: changing how much you hold of a coin or a non-EUR stock while the database had no exchange rate for it saved today's euro value as empty, even over a good one, so the holding dropped out of net worth. `set_holding_quantity` now uses the rate from that holding's last euro value. This is an estimate until the next price sync. A holding that never had a euro value still shows none, and a quantity of 0 is always 0 EUR.
 - **Roll back:** run `supabase/rollbacks/20270206000000_holding_quantity_keeps_eur.down.sql`, then `supabase migration repair --status reverted 20270206000000 --linked`.
 
+### One user's transaction date can't change another user's refunds
+- **Migration:** `20270205000000_transaction_date_range`. Apply it with `supabase db push --linked`, then `supabase functions deploy post-sync`. No dashboard change.
+- What changes: a transaction's booking and value date must be in years 1 to 9999, or empty. Before, a signed-in user could save a date such as `infinity`. On a shared install, that one row could make the job after a sync pair other users' refunds with the wrong charge, so their spending and income could be wrong. Dates outside the range are emptied (the transactions stay), and refund pairing skips rows without a readable date.
+- **Roll back:** deploy the previous post-sync, then run `supabase/rollbacks/20270205000000_transaction_date_range.down.sql`, then `supabase migration repair --status reverted 20270205000000 --linked`. Emptied dates do not come back.
+
+### Your renames are no longer deleted by mistake
+- **Deploy:** `supabase functions deploy post-sync`. No migration or dashboard change.
+- What changes: after each sync, a cleanup removes renames that repeat a newer one for the same merchant. It could also delete a rename that was not a repeat: one tied to a price, one read twice because another was saved during the cleanup (over 1000 renames on the install), or one you edited during the cleanup. Now only real repeats go. Renames already deleted do not come back; add them again.
+- **Roll back:** deploy the previous post-sync.
+
 ### Portfolio and Crypto load faster
 - **Migration:** `20270204000000_holding_performance_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it asks for each Return line day on its own until the migration is in).
 - What changes: `holding_performance()` gives the same rows but finds each holding's prices with index lookups instead of sorting all your price history on every call (five years of daily prices over 50 holdings and 25 coins went from ~1 s to ~14 ms per call). New function `holding_performance_days()` answers all the days of the Return line in one request instead of ~20, and a new index on `crypto_snapshots` serves the coin lookups.

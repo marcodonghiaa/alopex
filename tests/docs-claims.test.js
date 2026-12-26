@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const read = (p) => fs.readFileSync(path.join(__dirname, p), 'utf8');
+const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8');
 
 // protects=following the documented test command never runs the real installer; fails_when=the
 // doc says `node --test installer/`, which on Node 22 also runs installer/index.js (it downloads,
@@ -50,7 +50,7 @@ test('UPGRADING.md has a section for the installer version', () => {
 // protects=a plain `supabase functions deploy` gates every function as documented; fails_when=a new
 // function dir has no verify_jwt entry in config.toml or no entry in supabase/functions/README.md
 test('every Edge Function has a verify_jwt entry and a README entry', () => {
-  const dirs = fs.readdirSync(path.join(__dirname, 'supabase/functions'), { withFileTypes: true })
+  const dirs = fs.readdirSync(path.join(__dirname, '..', 'supabase/functions'), { withFileTypes: true })
     .filter((d) => d.isDirectory() && !d.name.startsWith('_')).map((d) => d.name);
   const config = read('supabase/config.toml');
   const readme = read('supabase/functions/README.md');
@@ -85,7 +85,7 @@ test('the site describes Splitwise as API sync plus the file import everywhere i
 // "read-only key" / "read-only API key" (polish-5 re-audit P3-C)
 test('the site never calls the Splitwise API key read-only', () => {
   const files = ['site/llms.txt', 'site/integrations.html', 'site/index.html',
-    ...fs.readdirSync(path.join(__dirname, 'site/integrations')).map((f) => `site/integrations/${f}`)];
+    ...fs.readdirSync(path.join(__dirname, '..', 'site/integrations')).map((f) => `site/integrations/${f}`)];
   const wrong = /Splitwise[^.<"\n]{0,60}read-only (personal )?(API )?keys?|read-only (personal )?(API )?keys? or from a Splitwise/gi;
   const found = files.flatMap((f) => (read(f).match(wrong) ?? []).map((m) => `${f}: ${m}`));
   assert.deepStrictEqual(found, []);
@@ -97,7 +97,7 @@ test('the site never calls the Splitwise API key read-only', () => {
 test('every Splitwise API sync summary says it needs Splitwise Pro, and the file import does not', () => {
   const page = read('site/integrations/splitwise.html');
   const cardRe = /href="\/integrations\/splitwise">[\s\S]*?<\/a>/g;
-  const cards = ['site/integrations.html', ...fs.readdirSync(path.join(__dirname, 'site/integrations'))
+  const cards = ['site/integrations.html', ...fs.readdirSync(path.join(__dirname, '..', 'site/integrations'))
     .map((f) => `site/integrations/${f}`)]
     .flatMap((f) => (read(f).match(cardRe) ?? []).map((c) => [`card in ${f}`, c]));
   const readme = read('README.md');

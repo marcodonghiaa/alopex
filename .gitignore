@@ -2,9 +2,11 @@
 *.pem
 node_modules/
 .DS_Store
-.claude/
+.claude/*
+!.claude/settings.json
 graphify-out/
 /deno.lock
+HANDOFF.md
 
 # local runtime output (not code)
 last-sync.json

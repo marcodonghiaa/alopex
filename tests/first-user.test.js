@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { ensureUser, resetPassword } = require('./first-user');
+const { ensureUser, resetPassword } = require('../first-user');
 
 const args = { url: 'https://x.supabase.co', secretKey: 'sb_secret_k', email: 'Me@Example.com', password: 'pw123456' };
 const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });

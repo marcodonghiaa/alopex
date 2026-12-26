@@ -7,7 +7,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const dir = path.join(__dirname, '.github/workflows');
+const dir = path.join(__dirname, '..', '.github/workflows');
 const workflows = fs.readdirSync(dir).filter((f) => /\.ya?ml$/.test(f)).map((f) => [f, fs.readFileSync(path.join(dir, f), 'utf8')]);
 
 test('every action is pinned to a commit SHA, with its version as a comment', () => {

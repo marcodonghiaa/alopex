@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
-const { fetchWithTimeout } = require('./http');
+const { fetchWithTimeout } = require('../http');
 
 function serve(handler) {
   return new Promise((resolve) => {

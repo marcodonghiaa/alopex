@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { mergeEnv, parseEnv } = require('./env-file');
+const { mergeEnv, parseEnv } = require('../env-file');
 
 test('mergeEnv replaces values, keeps comments and keys it does not know, appends new keys', () => {
   const before = '# Enable Banking\nAPP_ID=old\nCOINBASE_API_KEY_NAME=mine\n\nGEMINI_MODEL=custom\n';

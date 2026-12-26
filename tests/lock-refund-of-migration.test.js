@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const read = (p) => fs.readFileSync(path.join(__dirname, p), 'utf8').replace(/--.*$/gm, '');
+const read = (p) => fs.readFileSync(path.join(__dirname, '..', p), 'utf8').replace(/--.*$/gm, '');
 const code = read('supabase/migrations/20261205000000_lock_refund_of.sql');
 const down = read('supabase/rollbacks/20261205000000_lock_refund_of.down.sql');
 const previous = read('supabase/migrations/20261128000000_transfer_detection.sql');

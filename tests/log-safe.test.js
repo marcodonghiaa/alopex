@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { errorTag } = require('./log-safe');
+const { errorTag } = require('../log-safe');
 
 test('errorTag never returns message or details', () => {
   const pg = { code: '23505', message: 'duplicate key', details: 'Key (iban)=(IT60X0542811101000000123456) already exists.' };

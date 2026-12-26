@@ -24,6 +24,12 @@ and commit the updated lock.
   checks the password again before anything is deleted.
   Deletes the user (every row cascades), then closes their stored Enable Banking
   sessions. Refuses the instance owner while other users exist. `verify_jwt: true`.
+- **remove-authenticator** — called by the signed-in dashboard with `{ "factorId", "password" }`
+  or `{ "factorId", "code" }`; removes that two-step sign-in authenticator only after the password
+  or a fresh code from any of the user's authenticators (5 checks per 15 minutes, shared with
+  delete-account). The database refuses Supabase Auth's own unenroll of a verified authenticator
+  (`remove_mfa_factor`, migration 20270201000000), so a stolen signed-in token alone can't turn
+  two-step sign-in off. `verify_jwt: true`.
 - **add-holding** — searches Yahoo Finance (stocks, ETFs, funds) or CoinGecko
   (crypto) by name, ticker or ISIN, and adds the chosen holding with today's
   price so it shows at once. Writes the holding as the user (RLS), the price

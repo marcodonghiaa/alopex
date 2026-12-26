@@ -1,4 +1,4 @@
-import { assertEquals } from "jsr:@std/assert@1.0.19";
+import { assertEquals, assertStringIncludes } from "jsr:@std/assert@1.0.19";
 import { fillMerchantKeys } from "./merchant-key-backfill.ts";
 import { memoryDb } from "./memory-db.test-helper.ts";
 
@@ -86,10 +86,12 @@ Deno.test("a read error logs and returns zeros instead of throwing", async () =>
   const errors = console.error;
   const logged: string[] = [];
   console.error = (m: string) => void logged.push(m);
-  const failing = { from: () => ({ select: () => ({ order: () => ({ order: () => Promise.resolve({ data: null, error: { message: "boom" } }) }) }) }) };
+  const query = { order: () => query, range: () => Promise.resolve({ data: null, error: { message: "boom", code: "57014" } }) };
+  const failing = { from: () => ({ select: () => ({ is: () => query }) }) };
   try {
     assertEquals(await fillMerchantKeys(failing, always), { keys: 0, aliases: 0 });
     assertEquals(logged.length, 1);
+    assertStringIncludes(logged[0], "57014"); // the read's own error, not a broken stub
   } finally {
     console.error = errors;
   }
@@ -132,26 +134,106 @@ Deno.test("keys aliases past the first 1000, across users", async () => {
   assertEquals(db.tables.merchant_aliases.filter((a) => a.merchant_key === null).length, 0);
 });
 
-// H253: the alias delete is an in() list of names; one with a double quote could split into two
-// values and delete another alias. Such a repeat is kept (it is harmless), the others still go.
-Deno.test("a repeated alias whose name has a double quote is kept; plain repeats still go", async () => {
+// H253: the alias delete was an in() list of names; one with a double quote could split into two
+// values and delete another alias. Each repeat now goes on its own, matched as one plain value.
+Deno.test("a repeated alias whose name has a double quote goes alone, never through an in() list", async () => {
   const db = memoryDb({
     transactions: [],
     merchant_aliases: [
       alias("Lidl", "Lidl", "2026-06-01", { merchant_key: "lidl" }),
       alias("LIDL \"4521\", X", "Lidl", "2026-01-01"),
       alias("LIDL 4521", "Lidl", "2026-01-02"),
+      alias("X", "Something else", "2026-01-03"),
     ],
   });
-  const names: unknown[][] = [];
-  const from = db.from.bind(db);
-  const spy = { ...db, from: (t: string) => {
-    const q = from(t);
+  const lists: unknown[][] = [];
+  const spy = onQuery(db, (q) => {
     const original = q.in;
-    q.in = (c: string, v: unknown[]) => (names.push(v), original(c, v));
+    q.in = (c: string, v: unknown[]) => (lists.push(v), original(c, v));
+  });
+  await fillMerchantKeys(spy, always);
+  assertEquals(lists, []);
+  assertEquals(db.tables.merchant_aliases.map((a) => a.source_name).sort(), ["Lidl", "X"]);
+});
+
+// Calls `hook` with every new query, so a test can change data while the job runs.
+function onQuery(db: ReturnType<typeof memoryDb>, hook: (q: ReturnType<typeof db.from>, table: string) => void) {
+  return { ...db, from: (t: string) => {
+    const q = db.from(t);
+    hook(q, t);
     return q;
   } };
-  await fillMerchantKeys(spy, always);
-  assertEquals(names, [["LIDL 4521"]]);
-  assertEquals(db.tables.merchant_aliases.map((a) => a.source_name).sort(), ["LIDL \"4521\", X", "Lidl"]);
+}
+
+// protects=a rename is never lost to paging; fails_when=a row read on two pages counts as a repeat of itself
+Deno.test("an alias read on two pages, because a newer one arrived in between, stays", async () => {
+  const aliases = Array.from({ length: 1001 }, (_, i) =>
+    alias(`Shop ${i}`, `My shop ${i}`, new Date(Date.UTC(2026, 0, 1) - i * 1000).toISOString()));
+  const db = memoryDb({ transactions: [], merchant_aliases: aliases }, undefined, 1000);
+  let queries = 0;
+  const growing = onQuery(db, () => {
+    if (++queries === 2) db.tables.merchant_aliases.push(alias("New shop", "New", "2026-06-01"));
+  });
+  await fillMerchantKeys(growing, always);
+  assertEquals(db.tables.merchant_aliases.length, 1002);
+  assertEquals(db.tables.merchant_aliases.filter((a) => a.source_name === "Shop 999").length, 1);
+});
+
+// protects=a rename for one price is its own rule; fails_when=it is dropped or keyed along with the price-less one
+Deno.test("a rename tied to a price stays, next to a price-less one with the same name and text", async () => {
+  const db = memoryDb({
+    transactions: [],
+    merchant_aliases: [
+      alias("Lidl 4521", "Lidl", "2026-06-01", { amount: null }),
+      alias("Lidl 4521", "Lidl", "2026-01-01", { amount: 9.99 }),
+      alias("LIDL 4521 MILANO IT", "Lidl", "2026-01-02", { amount: null }),
+      alias("LIDL 4521 MILANO IT", "Lidl", "2026-01-03", { amount: 5 }),
+    ],
+  });
+  await fillMerchantKeys(db, always);
+  assertEquals(db.tables.merchant_aliases.map((a) => [a.source_name, a.amount, a.merchant_key]), [
+    ["Lidl 4521", null, "lidl"],
+    ["Lidl 4521", 9.99, null],
+    ["LIDL 4521 MILANO IT", 5, null],
+  ]);
+});
+
+// protects=the user's latest edit wins; fails_when=the delete goes by name alone
+Deno.test("a repeat renamed after it was read stays", async () => {
+  const db = memoryDb({
+    transactions: [],
+    merchant_aliases: [alias("Lidl 4521", "Lidl", "2026-01-01"), alias("LIDL 4521 MILANO IT", "Lidl", "2026-06-01")],
+  });
+  const edited = onQuery(db, (q) => {
+    const original = q.delete;
+    q.delete = () => {
+      db.tables.merchant_aliases[0].alias = "Corner shop";
+      return original();
+    };
+  });
+  await fillMerchantKeys(edited, always);
+  assertEquals(db.tables.merchant_aliases.map((a) => a.alias), ["Corner shop", "Lidl"]);
+});
+
+// protects=the steps after this one still get their time; fails_when=thousands of repeats are removed one by one past the limit
+Deno.test("removing repeats stops when time is up", async () => {
+  const db = memoryDb({
+    transactions: [],
+    merchant_aliases: Array.from({ length: 5 }, (_, i) => alias(`Lidl ${1000 + i}`, "Lidl", `2026-01-0${i + 1}`)),
+  });
+  let checks = 0;
+  await fillMerchantKeys(db, () => ++checks <= 3);
+  assertEquals(db.tables.merchant_aliases.length, 3);
+});
+
+// protects=one user's repeats never use up the time of the steps after this one; fails_when=a run removes them all, however many
+Deno.test("a run removes at most 200 repeats, the next run goes on", async () => {
+  const db = memoryDb({
+    transactions: [],
+    merchant_aliases: Array.from({ length: 251 }, (_, i) => alias(`Lidl ${1000 + i}`, "Lidl", "2026-01-01")),
+  });
+  await fillMerchantKeys(db, always);
+  assertEquals(db.tables.merchant_aliases.length, 51);
+  await fillMerchantKeys(db, always);
+  assertEquals(db.tables.merchant_aliases.length, 1);
 });

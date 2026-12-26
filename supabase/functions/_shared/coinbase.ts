@@ -13,7 +13,8 @@ const MAX_PAGES = 50;
 
 // Known Coinbase currency codes -> CoinGecko IDs. A symbol is ambiguous on CoinGecko (many tokens
 // share one), so this is a deliberate allowlist rather than an automatic symbol search: the
-// common coins on Coinbase. A coin missing here is skipped with a log line; add it to price it.
+// common coins on Coinbase. A coin missing here is not priced: the sync lists it in
+// coinbase_unpriced, which the dashboard's Crypto page shows; add it here to price it.
 export const COINGECKO_ID_MAP: Record<string, string> = {
   BTC: "bitcoin",
   ETH: "ethereum",
@@ -37,6 +38,22 @@ export const COINGECKO_ID_MAP: Record<string, string> = {
   UNI: "uniswap",
   AAVE: "aave",
   SHIB: "shiba-inu",
+  NEAR: "near",
+  ARB: "arbitrum",
+  OP: "optimism",
+  APT: "aptos",
+  SUI: "sui",
+  FIL: "filecoin",
+  ICP: "internet-computer",
+  HBAR: "hedera-hashgraph",
+  ALGO: "algorand",
+  XTZ: "tezos",
+  TRX: "tron",
+  MKR: "maker",
+  LDO: "lido-dao",
+  GRT: "the-graph",
+  PEPE: "pepe",
+  CRV: "curve-dao-token",
   SD: "stader",
   ETHX: "stader-ethx",
 };
@@ -63,7 +80,7 @@ export function planHoldings(accounts: Json[], userId: string) {
   }
   const rows = [];
   const zeroed: string[] = [];
-  const unmapped: string[] = [];
+  const unmapped: UnpricedRow[] = [];
   for (const [symbol, { amount, name }] of totals) {
     if (bad.has(symbol)) continue;
     const coingeckoId = COINGECKO_ID_MAP[symbol];
@@ -72,12 +89,32 @@ export function planHoldings(accounts: Json[], userId: string) {
       continue;
     }
     if (!coingeckoId) {
-      unmapped.push(symbol);
+      unmapped.push({ user_id: userId, asset_symbol: symbol, amount });
       continue;
     }
     rows.push({ user_id: userId, asset_symbol: symbol, name, amount, source: "Coinbase", coingecko_id: coingeckoId });
   }
   return { rows, zeroed, unmapped };
+}
+
+export type UnpricedRow = { user_id: string; asset_symbol: string; amount: number };
+// The table's own check on asset_symbol: anything else would fail the whole write.
+const STORABLE_SYMBOL = /^[A-Za-z0-9._-]{1,40}$/;
+
+/**
+ * H045: the owner's held coins that have no price (no CoinGecko id here, or fiat cash), so the
+ * dashboard can say they are left out of the totals. Replaces the list: a coin now priced, sold
+ * or gone drops off.
+ */
+export async function saveUnpriced(db: Db, userId: string, unpriced: UnpricedRow[]) {
+  const rows = unpriced.filter((r) => STORABLE_SYMBOL.test(r.asset_symbol));
+  let stale = db.from("coinbase_unpriced").delete().eq("user_id", userId);
+  if (rows.length > 0) stale = stale.not("asset_symbol", "in", `(${rows.map((r) => `"${r.asset_symbol}"`).join(",")})`);
+  const { error } = await stale;
+  if (error) throw error;
+  if (rows.length === 0) return;
+  const { error: upsertError } = await db.from("coinbase_unpriced").upsert(rows, { onConflict: "user_id,asset_symbol" });
+  if (upsertError) throw upsertError;
 }
 
 export async function fetchAllAccounts(getPage: (cursor: string | null) => Promise<Json>) {
@@ -135,7 +172,7 @@ export async function syncCoinbase(db: Db, config: CoinbaseConfig, fetchFn: type
     return res.json();
   });
   const { rows, zeroed, unmapped } = planHoldings(accounts, config.userId);
-  if (unmapped.length > 0) console.warn(`Skipping Coinbase asset(s) with no CoinGecko ID mapped: ${unmapped.join(", ")}`);
+  if (unmapped.length > 0) console.warn(`Coinbase asset(s) with no CoinGecko ID mapped, not priced: ${unmapped.map((r) => r.asset_symbol).join(", ")}`);
   if (rows.length > 0) {
     const { error } = await db.from("crypto_holdings").upsert(rows, { onConflict: "user_id,asset_symbol,source" });
     if (error) throw error;
@@ -147,5 +184,6 @@ export async function syncCoinbase(db: Db, config: CoinbaseConfig, fetchFn: type
       .eq("user_id", config.userId).eq("source", "Coinbase").in("asset_symbol", zeroed).gt("amount", 0);
     if (error) throw error;
   }
+  await saveUnpriced(db, config.userId, unmapped);
   return rows.length;
 }

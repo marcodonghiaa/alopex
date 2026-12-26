@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 
 const code = fs
-  .readFileSync('supabase/migrations/20261112000000_set_holding_quantity.sql', 'utf8')
+  .readFileSync('supabase/migrations/20270206000000_holding_quantity_keeps_eur.sql', 'utf8')
   .replace(/--.*$/gm, '');
 
 // set_holding_quantity runs as security definer: every read and write must be the caller's own.

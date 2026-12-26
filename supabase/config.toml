@@ -33,6 +33,9 @@ verify_jwt = true
 [functions.delete-account]
 verify_jwt = true
 
+[functions.remove-authenticator]
+verify_jwt = true
+
 [functions.add-holding]
 verify_jwt = true
 

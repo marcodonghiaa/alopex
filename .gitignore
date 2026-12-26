@@ -6,5 +6,10 @@ node_modules/
 !.claude/settings.json
 graphify-out/
 /deno.lock
-logs/
 HANDOFF.md
+
+# local runtime output (not code)
+last-sync.json
+logs/
+launchd-backup/
+.alopex-patches/

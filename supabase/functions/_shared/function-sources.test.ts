@@ -14,6 +14,8 @@ import parseStatement from "../parse-statement/index.ts" with { type: "text" };
 import postSync from "../post-sync/index.ts" with { type: "text" };
 import reapplyRules from "../reapply-rules/index.ts" with { type: "text" };
 import reapplyRulesHandler from "../reapply-rules/handler.ts" with { type: "text" };
+import removeAuthenticator from "../remove-authenticator/index.ts" with { type: "text" };
+import removeAuthenticatorHandler from "../remove-authenticator/handler.ts" with { type: "text" };
 import refreshRecurring from "../refresh-recurring/index.ts" with { type: "text" };
 import refreshRecurringHandler from "../refresh-recurring/handler.ts" with { type: "text" };
 import splitwiseConnect from "../splitwise-connect/index.ts" with { type: "text" };
@@ -40,6 +42,8 @@ const SOURCES: Record<string, string> = {
   "post-sync/index.ts": postSync,
   "reapply-rules/index.ts": reapplyRules,
   "reapply-rules/handler.ts": reapplyRulesHandler,
+  "remove-authenticator/index.ts": removeAuthenticator,
+  "remove-authenticator/handler.ts": removeAuthenticatorHandler,
   "refresh-recurring/index.ts": refreshRecurring,
   "refresh-recurring/handler.ts": refreshRecurringHandler,
   "splitwise-connect/index.ts": splitwiseConnect,

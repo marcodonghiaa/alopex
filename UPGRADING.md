@@ -10,6 +10,61 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### "Settle all" saves every split in one step
+- **Migration:** `20270210000000_settle_splits_one_step`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after; the fix works once both are updated.
+- What changes: "Settle all" used to save one account at a time. A payback recorded on another device could land in between and use a refund that was then settled as well, so one refund paid for two bills. If one of the saves failed, the earlier ones also stayed saved. Now all splits are saved together or none are. If one of them was settled or deleted since the page loaded, nothing is saved and you see "These splits changed since the page loaded. Check the new total and try again."
+- **Roll back:** run `supabase/rollbacks/20270210000000_settle_splits_one_step.down.sql`, then `supabase migration repair --status reverted 20270210000000 --linked`. The dashboard then saves one account at a time again.
+
+### An old Splitwise import can no longer overwrite a synced expense
+- **Migration:** `20270209000000_splitwise_import_keeps_synced`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: when an expense from a CSV file was taken over by the Splitwise sync and then changed in Splitwise, sending an older import again (from a second tab or device) put back the old amount and date until the sync read that expense again. Such an import is now refused with "A Splitwise share changed since the review. Reload and try again.", and nothing of it is saved. Expenses that are not synced are updated by an import as before.
+- **Roll back:** run `supabase/rollbacks/20270209000000_splitwise_import_keeps_synced.down.sql`, then `supabase migration repair --status reverted 20270209000000 --linked`.
+
+### Undoing "not a payback" brings the payer's link back
+- **Migration:** `20270208000000_payback_leftovers`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after.
+- What changes: answering "not a payback" deletes the saved link between that payer and a person. Undoing the answer now restores that link, unless you linked the payer again in the meantime. Settling a split by hand now waits for a payback that is being recorded at the same moment (and the other way round), so a refund is never counted by both. Payments answered "not a payback" before the migration remember no link, so undoing those still leaves the payer unlinked.
+- **Roll back:** run `supabase/rollbacks/20270208000000_payback_leftovers.down.sql`, then `supabase migration repair --status reverted 20270208000000 --linked`. Links remembered for undo are lost.
+
+### Splitwise: equal expenses in a CSV file are all imported
+- **Migration:** `20270207000000_splitwise_import_one_to_one`. Apply it with `supabase db push --linked`, then `supabase functions deploy sync-splitwise`.
+- What changes: an expense the sync already has now hides one equal row of a CSV file, not all of them (two equal coffees on one day, one of them synced: the second is imported). Not covered yet: for a group that already has expenses here, the dashboard's import page leaves out rows dated before the newest one when they look like a synced expense, and `apply_splitwise_corrections` does the same, so older rows skipped before do not come back by importing the file again. "Sync now" pressed too soon says "Please wait a minute before trying again.", since the last try may have failed. The rollback of `20261213000000_splitwise_api_sync` no longer fails when a person has balances in several currencies in one group: it keeps one (EUR first, otherwise the largest) and deletes the others; to get them back, apply that migration and the later Splitwise ones again, then import the group's CSV file.
+- **Roll back:** deploy the previous `sync-splitwise` (only the message differs), run `supabase/rollbacks/20270207000000_splitwise_import_one_to_one.down.sql`, then `supabase migration repair --status reverted 20270207000000 --linked`.
+
+### Changing a quantity keeps the euro value when no exchange rate is stored
+- **Migration:** `20270206000000_holding_quantity_keeps_eur`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: changing how much you hold of a coin or a non-EUR stock while the database had no exchange rate for it saved today's euro value as empty, even over a good one, so the holding dropped out of net worth. `set_holding_quantity` now uses the rate from that holding's last euro value. This is an estimate until the next price sync. A holding that never had a euro value still shows none, and a quantity of 0 is always 0 EUR.
+- **Roll back:** run `supabase/rollbacks/20270206000000_holding_quantity_keeps_eur.down.sql`, then `supabase migration repair --status reverted 20270206000000 --linked`.
+
+### One user's transaction date can't change another user's refunds
+- **Migration:** `20270205000000_transaction_date_range`. Apply it with `supabase db push --linked`, then `supabase functions deploy post-sync`. No dashboard change.
+- What changes: a transaction's booking and value date must be in years 1 to 9999, or empty. Before, a signed-in user could save a date such as `infinity`. On a shared install, that one row could make the job after a sync pair other users' refunds with the wrong charge, so their spending and income could be wrong. Dates outside the range are emptied (the transactions stay), and refund pairing skips rows without a readable date.
+- **Roll back:** deploy the previous post-sync, then run `supabase/rollbacks/20270205000000_transaction_date_range.down.sql`, then `supabase migration repair --status reverted 20270205000000 --linked`. Emptied dates do not come back.
+
+### Your renames are no longer deleted by mistake
+- **Deploy:** `supabase functions deploy post-sync`. No migration or dashboard change.
+- What changes: after each sync, a cleanup removes renames that repeat a newer one for the same merchant. It could also delete a rename that was not a repeat: one tied to a price, one read twice because another was saved during the cleanup (over 1000 renames on the install), or one you edited during the cleanup. Now only real repeats go. Renames already deleted do not come back; add them again.
+- **Roll back:** deploy the previous post-sync.
+
+### Portfolio and Crypto load faster
+- **Migration:** `20270204000000_holding_performance_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it asks for each Return line day on its own until the migration is in).
+- What changes: `holding_performance()` gives the same rows but finds each holding's prices with index lookups instead of sorting all your price history on every call (five years of daily prices over 50 holdings and 25 coins went from ~1 s to ~14 ms per call). New function `holding_performance_days()` answers all the days of the Return line in one request instead of ~20, and a new index on `crypto_snapshots` serves the coin lookups.
+- **Roll back:** deploy the previous dashboard, then run `supabase/rollbacks/20270204000000_holding_performance_fast.down.sql`, then `supabase migration repair --status reverted 20270204000000 --linked`.
+
+### Net Worth loads faster
+- **Migration:** `20270203000000_net_worth_fast`. Apply it with `supabase db push --linked`, then update the dashboard (a dashboard updated first still works: it reads the three tables as before until the migration is in).
+- What changes: the daily net worth view gives the same numbers but no longer re-reads all your history for every day, so it stays fast as history grows (a year of daily snapshots went from ~1.4 s to ~70 ms, three years from ~30 s, which hit the 8 s request limit and failed, to ~0.24 s). The Net Worth page asks for its three sources in one request (new function `net_worth_series()`) instead of paging each.
+- **Roll back:** deploy the previous dashboard, then run `supabase/rollbacks/20270203000000_net_worth_fast.down.sql`, then `supabase migration repair --status reverted 20270203000000 --linked`.
+
+### Coinbase coins with no price are named on the Crypto page
+- **Migration:** `20270202000000_coinbase_unpriced`. Apply it with `supabase db push --linked` **before** `supabase functions deploy sync-prices` (if the function goes first, its Coinbase step fails until the migration is in; crypto prices still update). Then update the dashboard.
+- What changes: a coin Coinbase holds for you that Alopex has no price for (and cash such as EUR held at Coinbase) was left out of crypto and net worth with only a line in the function log. The Crypto page now says "N Coinbase coins not priced" and names them. 16 more common coins are priced (NEAR, ARB, OP, APT, SUI, FIL, ICP, HBAR, ALGO, XTZ, TRX, MKR, LDO, GRT, PEPE, CRV).
+- **Roll back:** deploy the previous sync-prices, then run `supabase/rollbacks/20270202000000_coinbase_unpriced.down.sql`, then `supabase migration repair --status reverted 20270202000000 --linked`.
+
+### Removing an authenticator is checked on the server
+- **Migration:** `20270201000000_mfa_removal_needs_proof`. Apply it with `supabase db push --linked`, then `supabase functions deploy remove-authenticator delete-account`, then update the dashboard (it removes authenticators through the new function; until it is updated, removing one fails and nothing is removed).
+- What changes: removing a two-step sign-in authenticator needs your password or a fresh code, checked by the `remove-authenticator` function (5 tries per 15 minutes, shared with account deletion). The database refuses any other removal of a set-up authenticator, including Supabase Auth's own and the Supabase dashboard's "remove factor". Before, the dashboard asked, but the check ran in the browser: someone holding a stolen signed-in session could call Supabase Auth directly and turn two-step sign-in off. Proving it with a code signs out your other devices still waiting at the code step, as signing in with a code does. Keep "Require current password when changing password" on in Supabase Auth (see above), or a stolen session could set a new password and use that. Lost every authenticator? See "Lost your phone?" below.
+- **Roll back:** deploy the previous dashboard, then run `supabase/rollbacks/20270201000000_mfa_removal_needs_proof.down.sql`, then `supabase migration repair --status reverted 20270201000000 --linked`.
+
 ### Notifications go only to the browsers' push services
 - **Migration:** `20270131000000_push_service_hosts`. Apply it with `supabase db push --linked`, then `supabase functions deploy notify`. No dashboard change.
 - What changes: a notification subscription is stored and sent to only on a browser push service: `fcm.googleapis.com` (Chrome, Edge on Android and most Chromium browsers), `updates.push.services.mozilla.com` (Firefox), `web.push.apple.com` (Safari and iPhone home-screen apps) or `*.notify.windows.com` (Edge on Windows). Before, any web address passed, including names that point at internal addresses (for example `169.254.169.254.nip.io`), so the hourly notify job could be made to call into the network your functions run in. Subscriptions on any other host could never get a notification and are deleted; turn check-ins on again on that device if it was a browser not listed here.
@@ -451,7 +506,7 @@ If you use your own PostgREST pre-request hook, read "Two-step sign-in" before s
 - Settings has **Two-step sign-in**: scan a QR code with an authenticator app (1Password, Google Authenticator, Aegis, ...) and type its 6-digit code. From then on, sign-in asks for a code. The database enforces it: a session that skipped the code gets 403 on every API call (tables, views and functions), and the Edge Functions refuse it. Users without an authenticator are not affected.
 - **Guessing codes:** Supabase allows about 15 code checks a minute per IP address and the dashboard stops at that limit. For stricter limits (lock an account after N wrong codes), add Supabase Auth's MFA verification attempt hook.
 - **Changing the password in Settings** checks the current one without starting a new session (a new one would drop the code step). If you turned on Supabase Auth's "Secure password change" (off by default), a session older than 24 hours can't change the password: the dashboard says to sign out and sign in again.
-- **Lost your phone?** There are no backup codes: add a second authenticator in Settings while you still have the first. If every authenticator is gone, the instance owner removes them in the Supabase SQL editor: `delete from auth.mfa_factors where user_id = (select id from auth.users where email = 'you@example.com');`, then sets it up again.
+- **Lost your phone?** There are no backup codes: add a second authenticator in Settings while you still have the first. If every authenticator is gone, the instance owner removes them in the Supabase SQL editor: `select public.remove_mfa_factor(user_id, id) from auth.mfa_factors where user_id = (select id from auth.users where email = 'you@example.com');`, then sets it up again. (Since migration 20270201000000 a plain `delete` and the Supabase dashboard's own "remove factor" are refused, so a stolen session can't turn two-step sign-in off.)
 - **Roll back:** `supabase/rollbacks/20261203000000_require_mfa.down.sql` (after reverting the Edge Functions). If you chained your own hook, remove its `require_mfa()` call first: the rollback stops while a hook still calls it, and it leaves your hook in place. Run it in the SQL editor or with `psql -v ON_ERROR_STOP=1 -1 -f <file>`, so a refusal stops it.
 
 ### Monthly budgets per category

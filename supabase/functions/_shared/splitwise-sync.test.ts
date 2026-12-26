@@ -286,3 +286,21 @@ Deno.test("categoryFrom: every app category by name except Income, Transfer, Tax
   for (const c of CATEGORIES) assertEquals(categoryFrom(c.toUpperCase()), none.includes(c) ? null : c);
   assertEquals([categoryFrom("Ristorante da Mario"), categoryFrom("Affitto"), categoryFrom("tax"), categoryFrom(""), categoryFrom(null)], ["Dine Out", "Housing", null, null, null]);
 });
+
+// H113: the keyword groups above are a copy of alopex-web's suggestCategory (src/lib/import/
+// suggest-category.ts), which files the same Splitwise categories from a CSV export. Same cases in
+// both repos (keep them identical), so the API sync and the CSV import can't drift apart. A share
+// never gets Taxes or Others (null here).
+const SPLITWISE_CATEGORY_CASES: Array<[string, string]> = [
+  ["Groceries", "Groceries"], ["Dining out", "Dine Out"], ["Rent", "Housing"], ["Mortgage", "Housing"],
+  ["TV/Phone/Internet", "Services"], ["Utilities - Other", "Services"], ["Insurance", "Services"], ["Services", "Services"],
+  ["Medical expenses", "Health"], ["Clothing", "Shopping"], ["Games", "Entertainment"], ["Movies", "Entertainment"],
+  ["Entertainment - Other", "Entertainment"], ["Bus/train", "Transports"], ["Gas/fuel", "Transports"], ["Parking", "Transports"],
+  ["Taxi", "Transports"], ["Transportation - Other", "Transports"], ["Hotel", "Experiences"], ["Taxes", "Taxes"],
+  ["Household supplies", "Others"], ["Electricity", "Others"], ["General", "Others"], ["Uncategorized", "Others"],
+];
+Deno.test("H113 categoryFrom files Splitwise's own categories as the CSV import does", () => {
+  for (const [name, app] of SPLITWISE_CATEGORY_CASES) {
+    assertEquals(categoryFrom(name), app === "Taxes" || app === "Others" ? null : app, name);
+  }
+});

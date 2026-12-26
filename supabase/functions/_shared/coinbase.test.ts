@@ -1,5 +1,5 @@
 import { assert, assertEquals } from "jsr:@std/assert@1.0.19";
-import { buildJwt, fetchAllAccounts, importCoinbaseKey, planHoldings, syncCoinbase } from "./coinbase.ts";
+import { buildJwt, fetchAllAccounts, importCoinbaseKey, planHoldings, saveUnpriced, syncCoinbase } from "./coinbase.ts";
 
 const account = (currency: string, value: unknown, over: Record<string, unknown> = {}) => ({ currency, name: `${currency} Wallet`, available_balance: { value }, ...over });
 
@@ -14,7 +14,7 @@ Deno.test("a funded, mapped account becomes a holding row; zero balances are lis
 Deno.test("a malformed balance is skipped, never treated as zero; unmapped coins are neither written nor zeroed", () => {
   assertEquals(planHoldings([account("BTC", "oops"), account("ETH", undefined, { available_balance: undefined })], "u1"), { rows: [], zeroed: [], unmapped: [] });
   const { rows, zeroed, unmapped } = planHoldings([account("ZZZNEW", "5"), account("ZZZOLD", "0")], "u1");
-  assertEquals([rows, zeroed, unmapped], [[], [], ["ZZZNEW"]]);
+  assertEquals([rows, zeroed, unmapped], [[], [], [{ user_id: "u1", asset_symbol: "ZZZNEW", amount: 5 }]]);
 });
 
 // Regression: only the first page (about 49 accounts) was read.
@@ -57,7 +57,8 @@ Deno.test("without keys the step is skipped; with keys but no owner it fails cle
 // H045/H053: the map held 4 majors plus 2 staking tokens, so most coins on Coinbase were skipped.
 Deno.test("the common Coinbase coins are priced, each under its CoinGecko id", () => {
   const { rows, unmapped } = planHoldings(
-    ["SOL", "XRP", "ADA", "DOGE", "DOT", "LTC", "LINK", "AVAX", "POL", "XLM", "ATOM", "UNI", "SHIB", "BCH", "DAI", "EURC"]
+    ["SOL", "XRP", "ADA", "DOGE", "DOT", "LTC", "LINK", "AVAX", "POL", "XLM", "ATOM", "UNI", "SHIB", "BCH", "DAI", "EURC",
+      "NEAR", "ARB", "OP", "APT", "SUI", "FIL", "ICP", "HBAR", "ALGO", "XTZ", "TRX", "MKR", "LDO", "GRT", "PEPE", "CRV"]
       .map((s) => account(s, "1")),
     "u1",
   );
@@ -91,4 +92,46 @@ Deno.test("an unreadable balance or hold leaves that currency untouched, never p
     account("ETH", "0", { hold: { value: "x" } }),
   ], "u1");
   assertEquals([rows, zeroed], [[], []]);
+});
+
+// H045: a coin with no CoinGecko id was only logged, so its value was left out of crypto and net
+// worth without a word in the dashboard. The sync now keeps the owner's list of those coins.
+type Call = [string, ...unknown[]];
+function recordingDb(errorOn?: string) {
+  const calls: Call[] = [];
+  const chain = (table: string): Record<string, unknown> => {
+    const q: Record<string, unknown> = {};
+    for (const m of ["delete", "eq", "not", "upsert"]) {
+      q[m] = (...args: unknown[]) => {
+        calls.push([`${table}.${m}`, ...args]);
+        return q;
+      };
+    }
+    q.then = (resolve: (v: unknown) => void) => resolve({ error: errorOn && calls.some(([c]) => c.endsWith(errorOn)) ? new Error(errorOn) : null });
+    return q;
+  };
+  return { db: { from: chain }, calls };
+}
+
+Deno.test("H045 saveUnpriced stores this run's unpriced coins and drops the ones now priced or gone", async () => {
+  const { db, calls } = recordingDb();
+  await saveUnpriced(db, "u1", [{ user_id: "u1", asset_symbol: "ZZZNEW", amount: 5 }, { user_id: "u1", asset_symbol: "EUR", amount: 120.5 }]);
+  assertEquals(calls, [
+    ["coinbase_unpriced.delete"],
+    ["coinbase_unpriced.eq", "user_id", "u1"],
+    ["coinbase_unpriced.not", "asset_symbol", "in", '("ZZZNEW","EUR")'],
+    ["coinbase_unpriced.upsert", [{ user_id: "u1", asset_symbol: "ZZZNEW", amount: 5 }, { user_id: "u1", asset_symbol: "EUR", amount: 120.5 }], { onConflict: "user_id,asset_symbol" }],
+  ]);
+});
+
+Deno.test("H045 saveUnpriced with nothing unpriced clears the list and writes nothing", async () => {
+  const { db, calls } = recordingDb();
+  await saveUnpriced(db, "u1", []);
+  assertEquals(calls, [["coinbase_unpriced.delete"], ["coinbase_unpriced.eq", "user_id", "u1"]]);
+});
+
+Deno.test("H045 saveUnpriced throws a database error, so the step reports failed", async () => {
+  const { db } = recordingDb("delete");
+  const err = await saveUnpriced(db, "u1", []).catch((e) => e);
+  assertEquals(err?.message, "delete");
 });

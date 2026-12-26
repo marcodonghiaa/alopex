@@ -381,9 +381,14 @@ test('Splitwise API sync, polish pass 1, on a real Postgres', { skip }, async (t
 
   // ---- rollback (keep last) ----
   await t.test('the rollback brings back the functions this migration redefines', () => {
-    // Not covered by this pass (logged as a new finding): the rollback's old primary key can't take
-    // a CSV balance saved in two currencies after the migration (the audit-gap case above).
-    sql(`delete from public.splitwise_balances where group_name = 'Legacy' and currency = 'USD'`);
+    // The old primary key has no currency: one currency per person and group stays (EUR first,
+    // otherwise the largest balance), and one "me" per group.
+    sql(`insert into public.splitwise_balances (user_id, group_name, person, balance, currency, is_me, basis)
+      select '${A}', g, p, b, c, m, 'pairwise' from (values
+        ('RbEur', 'Bo', 5, 'EUR', false), ('RbEur', 'Bo', 900, 'USD', false),
+        ('RbOther', 'Bo', 10, 'GBP', false), ('RbOther', 'Bo', -40, 'USD', false),
+        ('RbOne', 'Bo', 7, 'USD', false), ('RbOne', 'Cy', -7, 'USD', false),
+        ('RbMe', 'Ann', 3, 'EUR', true), ('RbMe', 'Ann B', 80, 'USD', true), ('RbMe', 'Bo', -3, 'EUR', false)) v (g, p, b, c, m)`);
     applySql(DOWN);
     const def = (fn) => sql(`select pg_get_functiondef('public.${fn}'::regproc)`);
     assert.doesNotMatch(def('undo_splitwise_import'), /splitwise_id/, '20261116000000 version');
@@ -393,13 +398,15 @@ test('Splitwise API sync, polish pass 1, on a real Postgres', { skip }, async (t
     assert.match(def('undo_splitwise_import'), /splitwise_id is null/);
     assert.match(def('apply_splitwise_corrections'), /splitwise_id is null/);
     assert.match(def('save_splitwise_balances'), /get_splitwise_connection/);
+    assert.strictEqual(sql(`select string_agg(group_name || ':' || person || trim_scale(balance) || currency, ',' order by group_name, person)
+      from public.splitwise_balances where group_name in ('Legacy', 'RbEur', 'RbOther', 'RbOne', 'RbMe')`),
+    'Legacy:Ann20EUR,Legacy:Bo-20EUR,RbEur:Bo5EUR,RbMe:Ann3EUR,RbMe:Bo-3EUR,RbOne:Bo7USD,RbOne:Cy-7USD,RbOther:Bo-40USD');
   });
   await t.test('#21: after a rollback and re-apply, a share edited since is adopted by its sw: id, not failed', () => {
     sql(`select public.splitwise_save_connection('${A}', 'key-one', 111, 'Ann')`);
     pay('p21', 60, '2026-06-03');
     apply({ shares: [share(2101, { booking_date: '2026-06-02', description: 'Before' })], reviews: [review(2102, { booking_date: '2026-06-03' })] });
     link(2102, 'p21');
-    sql(`delete from public.splitwise_balances where currency = 'USD'`); // see the rollback test above
     applySql(DOWN);
     applySql(UP);
     sql(`select public.splitwise_save_connection('${A}', 'key-one', 111, 'Ann')`);
@@ -432,7 +439,6 @@ test('Splitwise API sync, polish pass 1, on a real Postgres', { skip }, async (t
     apply({ reviews });
     link(5201, 'p52-zero'); link(5202, 'p52-multi'); link(5203, 'p52-settle');
     assert.strictEqual(counted(5202, 'p52-multi'), '50.00');
-    sql(`delete from public.splitwise_balances where currency = 'USD'`); // see the rollback test above
     applySql(DOWN);
     // Nothing could free these links without the list: the rollback puts the payments back as they were.
     assert.strictEqual(tx('p52-zero'), '-|-|-');

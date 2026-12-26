@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### "Settle all" saves every split in one step
+- **Migration:** `20270210000000_settle_splits_one_step`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after; the fix works once both are updated.
+- What changes: "Settle all" used to save one account at a time. A payback recorded on another device could land in between and use a refund that was then settled as well, so one refund paid for two bills. If one of the saves failed, the earlier ones also stayed saved. Now all splits are saved together or none are. If one of them was settled or deleted since the page loaded, nothing is saved and you see "These splits changed since the page loaded. Check the new total and try again."
+- **Roll back:** run `supabase/rollbacks/20270210000000_settle_splits_one_step.down.sql`, then `supabase migration repair --status reverted 20270210000000 --linked`. The dashboard then saves one account at a time again.
+
 ### An old Splitwise import can no longer overwrite a synced expense
 - **Migration:** `20270209000000_splitwise_import_keeps_synced`. Apply it with `supabase db push --linked`. No function or dashboard change.
 - What changes: when an expense from a CSV file was taken over by the Splitwise sync and then changed in Splitwise, sending an older import again (from a second tab or device) put back the old amount and date until the sync read that expense again. Such an import is now refused with "A Splitwise share changed since the review. Reload and try again.", and nothing of it is saved. Expenses that are not synced are updated by an import as before.

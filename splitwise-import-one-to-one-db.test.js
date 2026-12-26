@@ -1,6 +1,8 @@
 // import_splitwise (20270207000000) while the Splitwise sync is on: each synced expense cancels out
 // one row of the file, not every row that looks like it. Before, two equal expenses in the file
 // (two coffees, same day and price) were both skipped when the sync had only one of them.
+// Then import_splitwise (20270209000000): an import never changes a synced share. An old review that
+// still holds a row the sync has since taken over and changed is refused, and nothing is saved.
 // Real Postgres, every migration. Needs psql and RLS_TEST_DATABASE_URL.
 const test = require('node:test');
 const assert = require('node:assert');
@@ -8,6 +10,7 @@ const fs = require('node:fs');
 const { fullChainDb, skip } = require('./full-chain-db.js');
 
 const NAME = '20270207000000_splitwise_import_one_to_one';
+const GUARD = '20270209000000_splitwise_import_keeps_synced';
 const A = 'aaaaaaaa-0000-0000-0000-000000000001';
 const B = 'bbbbbbbb-0000-0000-0000-000000000002';
 const lit = (v) => `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
@@ -127,6 +130,40 @@ test('import_splitwise cancels out one row per synced expense', { skip }, async 
     assert.strictEqual(everything(), before);
   });
 
+  // A file row the sync took over (it keeps its fingerprint), then changed in Splitwise.
+  const changedSince = () => {
+    importRows([row('2026-11-02', 'Dinner')]);
+    admin(`update public.splitwise_expenses set splitwise_id = 1, source = 'api', amount = 25, booking_date = '2026-11-09'`);
+  };
+  const refused = /A Splitwise share changed since the review\. Reload and try again\./;
+
+  await check('an old review does not overwrite a synced share, and nothing else of it is saved', () => {
+    changedSince();
+    const before = everything();
+    assert.match(String(importRows([row('2026-11-02', 'Dinner'), row('2026-11-03', 'Museum')])), refused);
+    assert.strictEqual(everything(), before);
+  });
+
+  await check('an old review that links a bank payment leaves the payment as it was', () => {
+    const uid = 'cccccccc-0000-0000-0000-000000000003';
+    admin(`insert into public.accounts (uid, user_id, currency) values ('${uid}', '${A}', 'EUR')`);
+    admin(`insert into public.transactions (user_id, account_uid, entry_reference, booking_date, amount, currency)
+      values ('${A}', '${uid}', 'pay-1', '2026-11-02', 6, 'EUR')`);
+    changedSince();
+    const before = everything();
+    const linked = row('2026-11-02', 'Dinner', 1, { linked_account_uid: uid, linked_entry_reference: 'pay-1' });
+    const links = [{ account_uid: uid, entry_reference: 'pay-1', action: 'set_personal_amount', personal_amount: 3 }];
+    assert.match(as(A, `select public.import_splitwise(gen_random_uuid(), 'Flat', '2026-11-01', '2026-11-30', ${lit([linked])}, ${lit(links)})`), refused);
+    assert.strictEqual(everything(), before);
+    assert.strictEqual(admin(`select personal_amount is null and import_batch_id is null from public.transactions where entry_reference = 'pay-1'`), 't');
+  });
+
+  await check('a row that is not synced is still updated by a new import', () => {
+    importRows([row('2026-11-02', 'Dinner')]);
+    assert.strictEqual(importRows([{ ...row('2026-11-02', 'Dinner'), amount: 6 }]), 1);
+    assert.strictEqual(admin('select amount = 6 from public.splitwise_expenses'), 't');
+  });
+
   await check('a file of 5000 rows with 5000 synced expenses stays quick', () => {
     admin(`insert into public.splitwise_expenses (user_id, group_name, fingerprint, booking_date, description, amount, currency, batch_id, splitwise_id, source)
       select '${A}', 'Flat', 'sw:' || i, date '2020-01-01' + (i % 2000), 'Item ' || i % 50, 1 + i % 7, 'EUR', gen_random_uuid(), i, 'api' from generate_series(1, 5000) i`);
@@ -136,7 +173,7 @@ test('import_splitwise cancels out one row per synced expense', { skip }, async 
     assert.strictEqual(out.shares, 0);
   });
 
-  await t.test('the rollback restores the previous function, and only signed-in users can run either', () => {
+  await t.test('each rollback restores the function before it, and only signed-in users can run any of them', () => {
     const def = () => admin(`select pg_get_functiondef('public.import_splitwise'::regproc)`);
     const roles = () => admin(`select string_agg(r, ',') from unnest(array['anon', 'authenticated', 'service_role']) r
       where has_function_privilege(r, 'public.import_splitwise(uuid, text, date, date, jsonb, jsonb)', 'execute')`);
@@ -144,13 +181,17 @@ test('import_splitwise cancels out one row per synced expense', { skip }, async 
     const who = roles();
     assert.doesNotMatch(who, /anon/);
     assert.match(who, /authenticated/);
-    applySql(`supabase/rollbacks/${NAME}.down.sql`);
-    const src = fs.readFileSync('supabase/migrations/20261213000000_splitwise_api_sync.sql', 'utf8');
-    const previous = src.slice(src.indexOf('create or replace function public.import_splitwise('));
-    const body = previous.slice(previous.indexOf('$function$') + 10, previous.indexOf('$function$;'));
-    assert.strictEqual(admin(`select md5(prosrc) = md5($q$${body}$q$) from pg_proc where oid = 'public.import_splitwise'::regproc`), 't');
-    assert.strictEqual(roles(), who);
+    // Newest first: undo each one, and compare with the migration that wrote the version before it.
+    for (const [undone, before] of [[GUARD, NAME], [NAME, '20261213000000_splitwise_api_sync']]) {
+      applySql(`supabase/rollbacks/${undone}.down.sql`);
+      const src = fs.readFileSync(`supabase/migrations/${before}.sql`, 'utf8');
+      const previous = src.slice(src.indexOf('create or replace function public.import_splitwise('));
+      const body = previous.slice(previous.indexOf('$function$') + 10, previous.indexOf('$function$;'));
+      assert.strictEqual(admin(`select md5(prosrc) = md5($q$${body}$q$) from pg_proc where oid = 'public.import_splitwise'::regproc`), 't', undone);
+      assert.strictEqual(roles(), who);
+    }
     applySql(`supabase/migrations/${NAME}.sql`);
+    applySql(`supabase/migrations/${GUARD}.sql`);
     assert.strictEqual(def(), now);
     assert.strictEqual(roles(), who);
   });

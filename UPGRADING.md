@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### An old Splitwise import can no longer overwrite a synced expense
+- **Migration:** `20270209000000_splitwise_import_keeps_synced`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: when an expense from a CSV file was taken over by the Splitwise sync and then changed in Splitwise, sending an older import again (from a second tab or device) put back the old amount and date until the sync read that expense again. Such an import is now refused with "A Splitwise share changed since the review. Reload and try again.", and nothing of it is saved. Expenses that are not synced are updated by an import as before.
+- **Roll back:** run `supabase/rollbacks/20270209000000_splitwise_import_keeps_synced.down.sql`, then `supabase migration repair --status reverted 20270209000000 --linked`.
+
 ### Undoing "not a payback" brings the payer's link back
 - **Migration:** `20270208000000_payback_leftovers`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after.
 - What changes: answering "not a payback" deletes the saved link between that payer and a person. Undoing the answer now restores that link, unless you linked the payer again in the meantime. Settling a split by hand now waits for a payback that is being recorded at the same moment (and the other way round), so a refund is never counted by both. Payments answered "not a payback" before the migration remember no link, so undoing those still leaves the payer unlinked.

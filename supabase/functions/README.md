@@ -71,7 +71,8 @@ and commit the updated lock.
   choices, a counterparty that is one of your own accounts, the bank code, then the
   direction; recent `default` rows are re-checked), suggested transfer pairs between
   your own accounts (`transfer_pairs`, same amount and currency, opposite sides,
-  within 4 days, no tie; stale suggestions are removed) and refund pairs. No bank calls; it only fills empty values or changes rows
+  within 4 days, no tie; stale suggestions are removed; the credit can also be one
+  your flow rule marked as transfer, and that row is never changed) and refund pairs. No bank calls; it only fills empty values or changes rows
   whose `flow_source` is `default`, `bank` or `pair`, never a flow you set (`user`)
   or one from before this release (`legacy`). Same auth as
   `sync-bank` (secret key on `apikey`, `verify_jwt: false`).

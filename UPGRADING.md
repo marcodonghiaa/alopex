@@ -10,6 +10,12 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Money out that a bank sends with a minus sign counts as money out
+- **Deploy first, in this order:** `supabase functions deploy sync-bank`, `supabase functions deploy post-sync`, then right after `supabase db push --linked`. The functions must come first: a sync on the old code would write the negative amounts back.
+- **Migration:** `20270211000000_debit_minus_sign`. No dashboard change.
+- What changes: some banks send money out with a minus sign. Those transactions were stored with a negative amount, so they counted as money in and never matched the credit in your other account. New ones are now stored without the sign, and the ones already stored are corrected once, so past spending and income totals can change. Transfer pairing now also accepts a credit that your own rule marked as transfer: only the money-out side changes, and you can confirm or reject the suggestion as usual. The corrected transactions are checked for a pair once at any age, by the first `post-sync` run after the migration; the normal check still looks back 90 days. Transactions typed before flow sources existed (`legacy`) are corrected but not paired. Between the function deploy and the migration, confirming or rejecting a suggestion with a rule's credit says the pair is stale and changes nothing.
+- **Roll back:** deploy the previous `sync-bank` and `post-sync`, run `supabase/rollbacks/20270211000000_debit_minus_sign.down.sql`, then `supabase migration repair --status reverted 20270211000000 --linked`. Corrected amounts stay corrected, but the previous `sync-bank` can write the minus sign back on transactions it reads again.
+
 ### "Settle all" saves every split in one step
 - **Migration:** `20270210000000_settle_splits_one_step`. Apply it with `supabase db push --linked`. The dashboard can be updated before or after; the fix works once both are updated.
 - What changes: "Settle all" used to save one account at a time. A payback recorded on another device could land in between and use a refund that was then settled as well, so one refund paid for two bills. If one of the saves failed, the earlier ones also stayed saved. Now all splits are saved together or none are. If one of them was settled or deleted since the page loaded, nothing is saved and you see "These splits changed since the page loaded. Check the new total and try again."

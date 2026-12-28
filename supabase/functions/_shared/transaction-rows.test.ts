@@ -23,6 +23,30 @@ Deno.test("derived references match the Node sync byte for byte", async () => {
   assertEquals(rows.map((r) => r.entry_reference), ["h:6b5383949650b9219eb070a6", "h:6907b02f0bcbc0227ec20c7f"]);
 });
 
+// protects=money out counts as money out; fails_when=a debit the bank sends as "-120.00" is stored
+// negative, so it adds to income and never pairs with the credit in your other account
+Deno.test("a debit sent with a minus sign is stored as a positive amount", async () => {
+  const minus = tx({ transaction_amount: { amount: "-120.00", currency: "EUR" } });
+  const [row] = await buildRows([minus], "acc", "user");
+  assertEquals(row.amount, 120);
+});
+
+// protects=only debits change; fails_when=a negative credit (a bank's own reversal) loses its sign
+Deno.test("a credit sent with a minus sign keeps it", async () => {
+  const minus = tx({ credit_debit_indicator: "CRDT", transaction_amount: { amount: "-120.00", currency: "EUR" } });
+  const [row] = await buildRows([minus], "acc", "user");
+  assertEquals(row.amount, -120);
+});
+
+// protects=rows already stored; fails_when=the sign fix reaches the derived reference or the raw
+// payload, so the next sync inserts the same debit a second time
+Deno.test("the sign fix leaves the derived reference and the raw payload as the bank sent them", async () => {
+  const minus = tx({ entry_reference: null, transaction_amount: { amount: "-120.00", currency: "EUR" } });
+  const [row] = await buildRows([minus], "acc", "user");
+  assertEquals(row.entry_reference, "h:92cbb61c9e49f0b22a79b4dc");
+  assertEquals((row.raw as EbTransaction).transaction_amount.amount, "-120.00");
+});
+
 Deno.test("derives a stable non-null reference when the bank omits it", async () => {
   const [a] = await buildRows([tx({ entry_reference: null })], "acc", "user");
   const [b] = await buildRows([tx({ entry_reference: undefined })], "acc", "user");

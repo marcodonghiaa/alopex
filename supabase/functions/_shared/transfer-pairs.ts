@@ -3,7 +3,8 @@
 // step pairs the two sides and marks both as a suggested transfer (flow_source 'pair') that you
 // confirm or reject in the dashboard (resolve_transfer_pair). Only rows whose flow came from the
 // direction ('default') are changed; a 'bank' row (TOPUP, EXCHANGE: already a transfer) can be the
-// other side, so its counterpart stops counting too. Yours, legacy, rule and own-account rows stay.
+// other side, so its counterpart stops counting too. So can a credit one of your rules marked as
+// transfer, for a 'default' debit. Yours, legacy, other rule and own-account rows stay out of it.
 // Better no pair than a wrong one: any tie skips the rows involved. A suggested pair whose rows
 // changed since (you edited one, or the update never landed) is removed again.
 import { applyGroupedUpdates, type Db, fetchByRefs, readPages } from "./batch-update.ts";
@@ -22,6 +23,7 @@ export interface PairRow {
   currency: string;
   credit_debit_indicator: string;
   booking_date: string;
+  flow_type?: string | null;
   flow_source?: string | null;
 }
 type Pair = { out: PairRow; in: PairRow };
@@ -32,11 +34,17 @@ export const pairKey = (out: SideRef, inn: SideRef) => `${sideKey(out)}>${sideKe
 
 const days = (a: PairRow, b: PairRow) => Math.abs(Date.parse(a.booking_date) - Date.parse(b.booking_date)) / DAY_MS;
 
-// Same user, currency and amount: the bucket. Two bank sides add nothing (both already transfers).
-const bucketOf = (r: PairRow) => `${r.user_id}|${r.currency}|${Number(r.amount)}`;
+// Same user, currency and amount (whatever its sign): the bucket. Two bank sides add nothing (both already transfers).
+const bucketOf = (r: PairRow) => `${r.user_id}|${r.currency}|${Math.abs(Number(r.amount))}`;
+// A rule row is only ever the credit, already marked transfer, of a debit nobody decided yet.
+const sourcesFit = (d: PairRow, c: PairRow) => {
+  if (d.flow_source === "rule") return false;
+  if (c.flow_source === "rule") return c.flow_type === "transfer" && d.flow_source === "default";
+  return !(d.flow_source === "bank" && c.flow_source === "bank");
+};
 const matches = (d: PairRow, c: PairRow) =>
   d.account_uid !== c.account_uid &&
-  !(d.flow_source === "bank" && c.flow_source === "bank") &&
+  sourcesFit(d, c) &&
   days(d, c) <= PAIR_WINDOW_DAYS;
 
 // One-to-one: a debit and a credit pair when each is the other's single closest match. A row whose
@@ -84,14 +92,13 @@ export function matchTransferPairs(rows: PairRow[], rejectedKeys: Set<string> = 
   return pairs;
 }
 
-function fetchCandidates(db: Db): Promise<PairRow[]> {
-  const since = daysAgo(LOOKBACK_DAYS);
+function fetchCandidates(db: Db, since: string): Promise<PairRow[]> {
   return readPages((from, to) =>
     db
       .from("transactions")
-      .select("user_id, account_uid, entry_reference, amount, currency, credit_debit_indicator, booking_date, flow_source")
+      .select("user_id, account_uid, entry_reference, amount, currency, credit_debit_indicator, booking_date, flow_type, flow_source")
       .in("flow_type", ["spend", "income", "transfer"]) // 'default' is spend/income, 'bank' transfer
-      .in("flow_source", ["default", "bank"])
+      .in("flow_source", ["default", "bank", "rule"]) // sourcesFit says which rule rows count
       .is("deleted_at", null)
       .gte("booking_date", since)
       .order("account_uid")
@@ -99,6 +106,36 @@ function fetchCandidates(db: Db): Promise<PairRow[]> {
       .range(from, to)
   );
 }
+
+// Debits stored with a minus sign until the 20270211000000 migration corrected them. They never had
+// a chance to pair, so each is looked at once without the 90-day limit; then its line here is deleted.
+type Recheck = { id: number; account_uid: string; entry_reference: string; booking_date: string };
+
+// Without the list (the table comes with a migration pushed after this function) pairing runs as usual.
+async function fetchRechecks(db: Db): Promise<Recheck[]> {
+  try {
+    return await readPages<Recheck>((from, to) =>
+      db.from("transfer_pair_rechecks").select("id, account_uid, entry_reference, booking_date").order("id").range(from, to)
+    );
+  } catch (error) {
+    console.error(`Transfer re-checks not read: ${errorTag(error)}`);
+    return [];
+  }
+}
+
+async function deleteRechecks(db: Db, rechecks: Recheck[]): Promise<void> {
+  for (let i = 0; i < rechecks.length; i += 200) {
+    const { error } = await db.from("transfer_pair_rechecks").delete().in("id", rechecks.slice(i, i + 200).map((r) => r.id));
+    if (error) console.error(`Transfer re-checks not removed: ${errorTag(error)}`);
+  }
+}
+
+// Two windows before the oldest debit: its credit can be one window away, and another debit that
+// fits that credit (a tie) one more.
+const recheckSince = (rechecks: Recheck[]) => {
+  const oldest = Math.min(...rechecks.map((r) => Date.parse(r.booking_date)));
+  return new Date(Math.max(0, oldest - 2 * PAIR_WINDOW_DAYS * DAY_MS)).toISOString().slice(0, 10);
+};
 
 type PairRecord = { id: string; out_account_uid: string; out_ref: string; in_account_uid: string; in_ref: string; status: string };
 
@@ -109,7 +146,7 @@ function fetchPairs(db: Db): Promise<PairRecord[]> {
   );
 }
 
-type Side = { account_uid: string; entry_reference: string; credit_debit_indicator: string; flow_source: string | null; deleted_at: string | null };
+type Side = { account_uid: string; entry_reference: string; credit_debit_indicator: string; flow_type: string | null; flow_source: string | null; deleted_at: string | null };
 const LIVE_SIDE = ["pair", "bank"];
 
 // Suggested pairs whose rows are no longer both as pairing left them are deleted; a side still
@@ -118,12 +155,18 @@ async function dropStalePairs(db: Db, pairs: PairRecord[]): Promise<PairRecord[]
   const suggested = pairs.filter((p) => p.status === "suggested");
   const sides = new Map<string, Side>();
   for (const [account, refs] of Map.groupBy(suggested.flatMap((p) => [[p.out_account_uid, p.out_ref], [p.in_account_uid, p.in_ref]]), ([a]) => a)) {
-    const columns = "account_uid, entry_reference, credit_debit_indicator, flow_source, deleted_at";
+    const columns = "account_uid, entry_reference, credit_debit_indicator, flow_type, flow_source, deleted_at";
     for (const r of await fetchByRefs<Side>(db, columns, account, refs.map(([, r]) => r))) sides.set(sideKey(r), r);
   }
   const sidesOf = (p: PairRecord) => [sides.get(`${p.out_account_uid}:${p.out_ref}`), sides.get(`${p.in_account_uid}:${p.in_ref}`)];
   const live = (s?: Side) => !!s && !s.deleted_at && LIVE_SIDE.includes(s.flow_source ?? "");
-  const stale = suggested.filter((p) => !sidesOf(p).every(live));
+  // A rule's transfer credit is live too, as long as pairing still holds the debit (resolve_transfer_pair agrees).
+  const ruleCredit = (out?: Side, inn?: Side) =>
+    out?.flow_source === "pair" && !!inn && !inn.deleted_at && inn.flow_source === "rule" && inn.flow_type === "transfer";
+  const stale = suggested.filter((p) => {
+    const [out, inn] = sidesOf(p);
+    return !(live(out) && (live(inn) || ruleCredit(out, inn)));
+  });
   if (stale.length === 0) return pairs;
   const { error } = await db.from("transfer_pairs").delete().in("id", stale.map((p) => p.id));
   if (error) {
@@ -156,9 +199,17 @@ export async function pairTransfers(db: Db, timeLeft: () => boolean = () => true
     if (p.status === "rejected") rejected.add(pairKey(out, inn));
     else taken.add(sideKey(out)).add(sideKey(inn));
   }
-  const candidates = (await fetchCandidates(db)).filter((r) => !taken.has(sideKey(r)));
+  const rechecks = await fetchRechecks(db);
+  const recent = daysAgo(LOOKBACK_DAYS);
+  const since = rechecks.length > 0 ? [recent, recheckSince(rechecks)].sort()[0] : recent;
+  const candidates = (await fetchCandidates(db, since)).filter((r) => !taken.has(sideKey(r)));
+  const recheckKeys = new Set(rechecks.map(sideKey));
+  // Older rows are read only to see ties: a pair needs a re-checked debit or two recent rows.
+  const pairs = matchTransferPairs(candidates, rejected).filter((p) =>
+    recheckKeys.has(sideKey(p.out)) || (p.out.booking_date >= recent && p.in.booking_date >= recent)
+  );
   const marked: Pair[] = [];
-  for (const pair of matchTransferPairs(candidates, rejected)) {
+  for (const pair of pairs) {
     // One insert per pair: a side another run just paired fails alone (unique index).
     const { error } = await db.from("transfer_pairs").insert({
       user_id: pair.out.user_id,
@@ -171,7 +222,7 @@ export async function pairTransfers(db: Db, timeLeft: () => boolean = () => true
     if (error) console.error(`Transfer pair not saved: ${errorTag(error)}`);
     else marked.push(pair);
   }
-  await applyGroupedUpdates(
+  const failed = await applyGroupedUpdates(
     db,
     marked.flatMap((p) =>
       [p.out, p.in].map((r) => ({
@@ -183,5 +234,7 @@ export async function pairTransfers(db: Db, timeLeft: () => boolean = () => true
       }))
     ),
   );
+  // Something was not saved: keep the list, so the next run checks again.
+  if (failed === 0 && marked.length === pairs.length) await deleteRechecks(db, rechecks);
   return marked.length;
 }

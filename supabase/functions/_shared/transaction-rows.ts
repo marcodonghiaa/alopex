@@ -118,10 +118,13 @@ export function ownCounterparty(tx: EbTransaction, ownIbans?: Set<string>): bool
 
 function mapToRow(tx: EbTransaction, accountUid: string, userId: string, entryReference: string, ownIbans?: Set<string>): Json {
   const creditorName = (tx.credit_debit_indicator === "CRDT" && tx.debtor?.name) || tx.creditor?.name || null;
+  const amount = parseFloat(tx.transaction_amount.amount);
   return {
     entry_reference: entryReference,
     account_uid: accountUid,
-    amount: parseFloat(tx.transaction_amount.amount),
+    // Some banks also put a minus on a debit; the direction column already says it is money out.
+    // Only here: the key and raw keep the amount as sent, so a stored row is recognised again.
+    amount: tx.credit_debit_indicator === "DBIT" ? Math.abs(amount) : amount,
     currency: tx.transaction_amount.currency,
     credit_debit_indicator: tx.credit_debit_indicator,
     // The dashboard shows creditor_name as the row's name, so for money coming in it is the payer.

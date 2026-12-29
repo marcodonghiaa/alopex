@@ -242,6 +242,29 @@ test('what each person owes on a shared payment', { skip }, async (t) => {
     }
   });
 
+  await t.test('a bank amount below the shares: the bill still settles and opens, and keeps its shares', () => {
+    const lowered = () => {
+      payment(80);
+      ok(split(20, { Anna: 30, Ben: 30 }));
+      admin('update public.transactions set amount = 50');
+      assert.strictEqual(bill(), '0|Anna, Ben|f');
+    };
+    lowered();
+    ok(settle('Anna'));
+    ok(settle('Ben'));
+    assert.strictEqual(bill(), '0|Anna, Ben|t');
+
+    lowered();
+    admin(`insert into public.transactions (entry_reference, account_uid, user_id, amount, currency, credit_debit_indicator, booking_date, personal_amount, owed_by)
+      values ('other', '${ACC}', '${A}', 10, 'EUR', 'DBIT', '2027-01-10', 5, 'Carla')`);
+    const all = (settled) => as(A, `select public.settle_splits('[{"account_uid": "${ACC}", "entry_reference": "lunch"}, {"account_uid": "${ACC}", "entry_reference": "other"}]', ${settled})`);
+    ok(all(true));
+    assert.strictEqual(admin('select count(*) from public.transactions where owed_settled'), '2');
+    ok(all(false));
+    assert.strictEqual(admin('select count(*) from public.transactions where owed_settled'), '0');
+    assert.strictEqual(admin(`select string_agg(person || ' ' || trim_scale(amount), ', ' order by position) from public.payment_shares`), 'Anna 30, Ben 30');
+  });
+
   await t.test('undoing a Splitwise import gives back the split made by hand', () => {
     const batch = 'aaaaaaaa-9999-0000-0000-000000000001';
     payment(80);

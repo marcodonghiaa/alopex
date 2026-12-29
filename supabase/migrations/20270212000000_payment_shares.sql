@@ -289,11 +289,13 @@ begin
    where s.account_uid = old.account_uid and s.entry_reference = old.entry_reference;
   if total is null then return new; end if;
 
-  if (new.personal_amount + total = new.amount) is not true
-     or keys is distinct from (
-       select array_agg(n.name order by n.name)
-         from (select distinct lower(btrim(p)) collate "default" as name
-                 from unnest(string_to_array(new.owed_by, ',')) p where btrim(p) <> '') n) then
+  if (new.amount, new.personal_amount, new.owed_by, new.import_batch_id)
+       is distinct from (old.amount, old.personal_amount, old.owed_by, old.import_batch_id)
+     and ((new.personal_amount + total = new.amount) is not true
+          or keys is distinct from (
+            select array_agg(n.name order by n.name)
+              from (select distinct lower(btrim(p)) collate "default" as name
+                      from unnest(string_to_array(new.owed_by, ',')) p where btrim(p) <> '') n)) then
     if keep then
       new.personal_amount := greatest(0, new.amount - total);
       new.owed_by := (select string_agg(s.person, ', ' order by s.position) from public.payment_shares s

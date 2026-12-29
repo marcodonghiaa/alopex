@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### A split payment knows what each person owes and has paid
+- **Migration:** `20270212000000_payment_shares`. Apply it with `supabase db push --linked`. No function or dashboard change.
+- What changes: a split payment only stored your part and a list of names, so everyone owed an equal part and a bill was either open or settled. The database can now store a different amount for each person, and that one person paid all or some of their share. Payments you split before are not changed: their names still owe equal parts. The dashboard does not show or edit the new amounts yet; a later dashboard update does. "Settle all" keeps working. On a payment with saved shares, opening it again also removes earlier payments that were marked by hand, but never what a payback paid.
+- **Roll back:** run `supabase/rollbacks/20270212000000_payment_shares.down.sql`, then `supabase migration repair --status reverted 20270212000000 --linked`. Amounts that are not equal parts, and payments by one person while others still owe, are lost: names owe equal parts again. Your part and settled bills stay as they are. Roll this one back before `20270126000000_user_row_caps`, whose function it uses.
+
 ### Money out that a bank sends with a minus sign counts as money out
 - **Deploy first, in this order:** `supabase functions deploy sync-bank`, `supabase functions deploy post-sync`, then right after `supabase db push --linked`. The functions must come first: a sync on the old code would write the negative amounts back.
 - **Migration:** `20270211000000_debit_minus_sign`. No dashboard change.

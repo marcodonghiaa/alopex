@@ -69,11 +69,12 @@ and commit the updated lock.
   share categories, then `flow_type` with its
   `flow_source` (your flow rules, a Transfer category from your rules or past
   choices, a counterparty that is one of your own accounts, the bank code, then the
-  direction; recent `default` rows are re-checked), suggested transfer pairs between
+  direction; recent `default` rows are re-checked; a credit with no name, text or bank code becomes
+  `uncounted`, out of income until you say what it is, and is not sent to Gemini), suggested transfer pairs between
   your own accounts (`transfer_pairs`, same amount and currency, opposite sides,
   within 4 days, no tie; stale suggestions are removed; the credit can also be one
   your flow rule marked as transfer, and that row is never changed) and refund pairs. No bank calls; it only fills empty values or changes rows
-  whose `flow_source` is `default`, `bank` or `pair`, never a flow you set (`user`)
+  whose `flow_source` is `default`, `bank` or `pair`, never a flow you set (`user`), a credit you answered (`answer`)
   or one from before this release (`legacy`). Same auth as
   `sync-bank` (secret key on `apikey`, `verify_jwt: false`).
 

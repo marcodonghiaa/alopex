@@ -8,13 +8,16 @@ import { createStallGuard } from "./stall-guard.ts";
 type Row = Record<string, any>;
 
 // excludeUserIds: users to skip (e.g. ones whose rows keep failing), so they can't block the rest.
+// skipColumn: a true/false column (or computed field); rows where it is true are never picked. It is
+// part of the query because a row left out later would come back every round and stall its user.
 export async function fetchBatchForOneUser(
   db: Db,
-  { table = "transactions", select, nullColumn, limit, excludeUserIds = new Set<string>() }:
-    { table?: string; select: string; nullColumn: string; limit: number; excludeUserIds?: Set<string> },
+  { table = "transactions", select, nullColumn, skipColumn, limit, excludeUserIds = new Set<string>() }:
+    { table?: string; select: string; nullColumn: string; skipColumn?: string; limit: number; excludeUserIds?: Set<string> },
 ): Promise<Row[]> {
   const pending = (cols: string) => {
-    const q = db.from(table).select(cols).is(nullColumn, null);
+    const unfilled = db.from(table).select(cols).is(nullColumn, null);
+    const q = skipColumn ? unfilled.not(skipColumn, "is", true) : unfilled;
     return excludeUserIds.size > 0 ? q.not("user_id", "in", `(${[...excludeUserIds].join(",")})`) : q;
   };
 
@@ -37,7 +40,7 @@ export async function fetchBatchForOneUser(
 // stallKey: the row as the stall guard keys it.
 export async function aiBatches(
   db: Db,
-  query: { table?: string; select: string; nullColumn: string; limit: number },
+  query: { table?: string; select: string; nullColumn: string; skipColumn?: string; limit: number },
   timeLeft: () => boolean,
   handle: (rows: Row[]) => Promise<void>,
   stallKey: (r: Row) => { user_id: string; account_uid: string; entry_reference: string } = (r) => r as never,

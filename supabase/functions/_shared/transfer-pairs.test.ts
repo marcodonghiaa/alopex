@@ -87,6 +87,54 @@ Deno.test("pairTransfers removes suggested pairs whose rows changed and frees th
   assertEquals([flow("ei").flow_type, flow("ei").flow_source], ["income", "user"]);
 });
 
+// protects=an unexplained credit can still be recognised as your own transfer; fails_when=a waiting
+// credit never pairs, an answered one is paired over your answer, or a rejected pair comes back
+Deno.test("pairTransfers pairs a waiting credit, but not an answered or a rejected one", async () => {
+  const spend = { flow_type: "spend", flow_source: "default", deleted_at: null };
+  const waiting = { flow_type: "uncounted", flow_source: "default", resting_flow: "uncounted", credit_answer: null, deleted_at: null };
+  const db = memoryDb({
+    transfer_pairs: [{ id: "r", out_account_uid: "checking", out_ref: "ro", in_account_uid: "savings", in_ref: "ri", status: "rejected" }],
+    transactions: [
+      { ...out("wo", 0, { amount: 1 }), ...spend },
+      { ...inn("wi", 0, { amount: 1 }), ...waiting },
+      { ...out("ao", 0, { amount: 2 }), ...spend },
+      { ...inn("ai", 0, { amount: 2 }), ...waiting, flow_type: "income", flow_source: "answer", resting_flow: "income", credit_answer: "salary" },
+      { ...out("ro", 0, { amount: 3 }), ...spend },
+      { ...inn("ri", 0, { amount: 3 }), ...waiting },
+    ],
+  });
+  assertEquals(await pairTransfers(db), 1);
+  assertEquals(db.tables.transactions.map((r) => [r.entry_reference, r.flow_type, r.flow_source]), [
+    ["wo", "transfer", "pair"],
+    ["wi", "transfer", "pair"],
+    ["ao", "spend", "default"],
+    ["ai", "income", "answer"],
+    ["ro", "spend", "default"],
+    ["ri", "uncounted", "default"],
+  ]);
+});
+
+// protects=a pair that falls apart leaves the credit as it was; fails_when=an unexplained credit
+// becomes income, or an answered one loses its answer
+Deno.test("a stale pair returns its credit to waiting, or to its answer", async () => {
+  const gone = { flow_type: "spend", flow_source: "user", deleted_at: null };
+  const paired = { flow_type: "transfer", flow_source: "pair", deleted_at: null };
+  const pair = (id: string, o: string, i: string) => ({ id, out_account_uid: "checking", out_ref: o, in_account_uid: "savings", in_ref: i, status: "suggested" });
+  const db = memoryDb({
+    transfer_pairs: [pair("p1", "wo", "wi"), pair("p2", "ao", "ai")],
+    transactions: [
+      { ...out("wo", 0, { amount: 1 }), ...gone },
+      { ...inn("wi", 0, { amount: 1 }), ...paired, resting_flow: "uncounted", credit_answer: null },
+      { ...out("ao", 0, { amount: 2 }), ...gone },
+      { ...inn("ai", 0, { amount: 2 }), ...paired, resting_flow: "income", credit_answer: "salary" },
+    ],
+  });
+  assertEquals(await pairTransfers(db), 0);
+  const flow = (ref: string) => db.tables.transactions.find((r) => r.entry_reference === ref)!;
+  assertEquals([flow("wi").flow_type, flow("wi").flow_source], ["uncounted", "default"]);
+  assertEquals([flow("ai").flow_type, flow("ai").flow_source], ["income", "answer"]);
+});
+
 Deno.test("pairTransfers suggests the pair and marks both rows, skipping locked and paired rows", async () => {
   const row = (r: PairRow, over = {}) => ({ ...r, flow_type: r.credit_debit_indicator === "DBIT" ? "spend" : "income", flow_source: "default", deleted_at: null, ...over });
   const db = memoryDb({

@@ -72,6 +72,7 @@ function categorizeWithAi(db: Db, rules: Rule[], classify: Classify, timeLeft: (
   return aiBatches(db, {
     select: "entry_reference, account_uid, creditor_name, debtor_name, remittance_info, amount, currency, credit_debit_indicator",
     nullColumn: "category",
+    skipColumn: "is_unexplained_credit", // nothing to read, so any category would be a guess
     limit: BATCH_SIZE,
   }, timeLeft, async (rows) => {
     const { matched, unmatched: afterRules } = applyRules(rows, rules);

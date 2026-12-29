@@ -43,6 +43,28 @@ Deno.test("rules first, then your past choices, then the AI for the rest", async
   assertEquals(result.aiFailed, false);
 });
 
+// protects=nobody guesses about a credit the bank says nothing about; fails_when=the AI is asked to
+// name it, or the category from your answer spreads to other rows without a name
+Deno.test("an unexplained credit is never sent to the AI, and its answer teaches nothing", async () => {
+  const blank = { creditor_name: null, debtor_name: null, remittance_info: null };
+  const db = memoryDb({
+    transactions: [
+      tx("waiting", "", { ...blank, credit_debit_indicator: "CRDT", is_unexplained_credit: true }),
+      tx("answered", "", { ...blank, credit_debit_indicator: "CRDT", is_unexplained_credit: true, credit_answer: "salary", category: "Income", category_source: "manual" }),
+      tx("blank-debit", "", { ...blank, is_unexplained_credit: false }),
+      tx("burger", "TASTY BURGER", { is_unexplained_credit: false }),
+    ],
+    category_rules: [],
+    user_categories: [],
+  });
+  const sent: string[] = [];
+  const result = await categorize(db, async (rows) => (sent.push(...rows.map((r) => r.entry_reference)), rows.map((r) => ({ entry_reference: r.entry_reference, category: "Dine Out" }))));
+  assertEquals(sent.sort(), ["blank-debit", "burger"]);
+  assertEquals(byRef(db, "waiting").category, null);
+  assertEquals([byRef(db, "blank-debit").category, byRef(db, "blank-debit").category_source], ["Dine Out", "ai"]);
+  assertEquals(result.aiFailed, false);
+});
+
 Deno.test("an AI answer outside the user's categories or for an unknown row is ignored", async () => {
   const db = seed();
   const errors = console.warn;

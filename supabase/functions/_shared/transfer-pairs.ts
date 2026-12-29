@@ -2,12 +2,13 @@
 // credited on the other. Banks often send no IBAN to recognise it (own_counterparty), so this
 // step pairs the two sides and marks both as a suggested transfer (flow_source 'pair') that you
 // confirm or reject in the dashboard (resolve_transfer_pair). Only rows whose flow came from the
-// direction ('default') are changed; a 'bank' row (TOPUP, EXCHANGE: already a transfer) can be the
+// direction ('default'), credits not counted yet included, are changed; a 'bank' row (TOPUP, EXCHANGE: already a transfer) can be the
 // other side, so its counterpart stops counting too. So can a credit one of your rules marked as
 // transfer, for a 'default' debit. Yours, legacy, other rule and own-account rows stay out of it.
 // Better no pair than a wrong one: any tie skips the rows involved. A suggested pair whose rows
 // changed since (you edited one, or the update never landed) is removed again.
 import { applyGroupedUpdates, type Db, fetchByRefs, readPages } from "./batch-update.ts";
+import { atRest } from "./flow.ts";
 import { daysAgo } from "./today.ts";
 import { errorTag } from "./log-safe.ts";
 
@@ -97,7 +98,7 @@ function fetchCandidates(db: Db, since: string): Promise<PairRow[]> {
     db
       .from("transactions")
       .select("user_id, account_uid, entry_reference, amount, currency, credit_debit_indicator, booking_date, flow_type, flow_source")
-      .in("flow_type", ["spend", "income", "transfer"]) // 'default' is spend/income, 'bank' transfer
+      .in("flow_type", ["spend", "income", "uncounted", "transfer"]) // 'default' is the first three, 'bank' transfer
       .in("flow_source", ["default", "bank", "rule"]) // sourcesFit says which rule rows count
       .is("deleted_at", null)
       .gte("booking_date", since)
@@ -146,16 +147,17 @@ function fetchPairs(db: Db): Promise<PairRecord[]> {
   );
 }
 
-type Side = { account_uid: string; entry_reference: string; credit_debit_indicator: string; flow_type: string | null; flow_source: string | null; deleted_at: string | null };
+type Side = { account_uid: string; entry_reference: string; credit_debit_indicator: string; flow_type: string | null; flow_source: string | null; deleted_at: string | null; resting_flow?: string | null; credit_answer?: string | null };
 const LIVE_SIDE = ["pair", "bank"];
 
 // Suggested pairs whose rows are no longer both as pairing left them are deleted; a side still
-// 'pair' goes back to its direction ('default'), to be paired or re-resolved again.
+// 'pair' goes back to its direction ('default'), to be paired or re-resolved again. A credit goes
+// back to not counted yet when nothing explains it, or to your answer when you gave one.
 async function dropStalePairs(db: Db, pairs: PairRecord[]): Promise<PairRecord[]> {
   const suggested = pairs.filter((p) => p.status === "suggested");
   const sides = new Map<string, Side>();
   for (const [account, refs] of Map.groupBy(suggested.flatMap((p) => [[p.out_account_uid, p.out_ref], [p.in_account_uid, p.in_ref]]), ([a]) => a)) {
-    const columns = "account_uid, entry_reference, credit_debit_indicator, flow_type, flow_source, deleted_at";
+    const columns = "account_uid, entry_reference, credit_debit_indicator, flow_type, flow_source, deleted_at, resting_flow, credit_answer";
     for (const r of await fetchByRefs<Side>(db, columns, account, refs.map(([, r]) => r))) sides.set(sideKey(r), r);
   }
   const sidesOf = (p: PairRecord) => [sides.get(`${p.out_account_uid}:${p.out_ref}`), sides.get(`${p.in_account_uid}:${p.in_ref}`)];
@@ -178,7 +180,7 @@ async function dropStalePairs(db: Db, pairs: PairRecord[]): Promise<PairRecord[]
     stale.flatMap(sidesOf).filter((s): s is Side => s?.flow_source === "pair").map((s) => ({
       account_uid: s.account_uid,
       entry_reference: s.entry_reference,
-      update: { flow_type: s.credit_debit_indicator === "DBIT" ? "spend" : "income", flow_source: "default" },
+      update: atRest(s),
       guardColumn: "flow_source",
       guardIn: ["pair"],
     })),

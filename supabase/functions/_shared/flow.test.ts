@@ -69,6 +69,15 @@ Deno.test("learned Transfer category makes a transfer, after your flow rules", (
   assertEquals(resolveFlow(row({ category: "Transfer", category_source: "ai" })), { flow_type: "spend", flow_source: "default" });
 });
 
+// protects=a credit the bank says nothing about is not counted as income until the user answers;
+// fails_when=the direction decides, or the bank's code beats the user's answer
+Deno.test("an unexplained credit waits, and an answered one follows its answer", () => {
+  const blank = row({ credit_debit_indicator: "CRDT", creditor_name: null, resting_flow: "uncounted", credit_answer: null });
+  assertEquals(resolveFlow(blank), { flow_type: "uncounted", flow_source: "default" });
+  assertEquals(resolveFlow({ ...blank, own_counterparty: true }), { flow_type: "transfer", flow_source: "own_account" });
+  assertEquals(resolveFlow({ ...blank, resting_flow: "income", credit_answer: "interest", own_counterparty: true }), { flow_type: "income", flow_source: "answer" });
+});
+
 Deno.test("a rule's spend/income means not a transfer: the row keeps its direction", () => {
   const rules = [rule({ set_flow_type: "spend" })];
   assertEquals(resolveFlow(row({ credit_debit_indicator: "CRDT", own_counterparty: true }), rules), { flow_type: "income", flow_source: "rule" });
@@ -123,6 +132,35 @@ Deno.test("classifyFlows re-resolves recent default rows when something stronger
     ["stays", "spend", "default"],
     ["old", "spend", "default"],
     ["refunded", "refunded", "default"],
+  ]);
+});
+
+// protects=a waiting credit stays out of income until something explains it, however long that takes;
+// fails_when=a sync counts it as income, or a name, rule or category that comes late never releases it
+Deno.test("classifyFlows parks unexplained credits and releases them once explained", async () => {
+  const waiting = (ref: string, over = {}) =>
+    row({ entry_reference: ref, credit_debit_indicator: "CRDT", creditor_name: null, resting_flow: "uncounted", credit_answer: null, flow_type: "uncounted", flow_source: "default", booking_date: day(5), deleted_at: null, ...over });
+  const db = memoryDb({
+    category_rules: [],
+    transactions: [
+      waiting("new", { flow_type: null, flow_source: null }),
+      waiting("counted-before", { flow_type: "income" }),
+      waiting("still-waiting"),
+      waiting("old-now-named", { creditor_name: "Employer", resting_flow: "income", booking_date: "2000-01-01" }),
+      waiting("old-now-own", { own_counterparty: true, booking_date: "2000-01-01" }),
+      waiting("yours", { flow_type: "income", flow_source: "user" }),
+      waiting("answered", { flow_type: "transfer", flow_source: "answer", credit_answer: "own_money", resting_flow: "transfer" }),
+    ],
+  });
+  assertEquals((await classifyFlows(db)).reresolved, 3);
+  assertEquals(db.tables.transactions.map((r) => [r.entry_reference, r.flow_type, r.flow_source]), [
+    ["new", "uncounted", "default"],
+    ["counted-before", "uncounted", "default"],
+    ["still-waiting", "uncounted", "default"],
+    ["old-now-named", "income", "default"],
+    ["old-now-own", "transfer", "own_account"],
+    ["yours", "income", "user"],
+    ["answered", "transfer", "answer"],
   ]);
 });
 
@@ -260,6 +298,25 @@ Deno.test("repair matches a credit's charge on the same account only", async () 
   await markRefunds(memoryDb({ transactions: rows }));
   assertEquals(rows.map((r) => [r.account_uid, r.entry_reference, r.flow_type]), [
     ["a", "x", "spend"], ["a", "c", "refunded"], ["b", "x", "refunded"], ["b", "c", "refunded"],
+  ]);
+});
+
+// protects=a credit whose refund pair broke goes back to what it was; fails_when=an unexplained one
+// lands in income, or an answered one loses its answer
+Deno.test("repair sends an unexplained credit back to waiting, and an answered one to its answer", async () => {
+  const half = { flow_type: "refunded", refund_of: "gone", creditor_name: null };
+  const db = memoryDb({
+    transactions: [
+      credit("waits", "", 5, { ...half, resting_flow: "uncounted", credit_answer: null }),
+      credit("answered", "", 5, { ...half, resting_flow: "transfer", credit_answer: "own_money" }),
+      credit("named", "Shop", 5, { ...half, creditor_name: "Shop", flow_source: "rule", resting_flow: "income", credit_answer: null }),
+    ],
+  });
+  await markRefunds(db);
+  assertEquals(db.tables.transactions.map((r) => [r.entry_reference, r.flow_type, r.flow_source]), [
+    ["waits", "uncounted", "default"],
+    ["answered", "transfer", "answer"],
+    ["named", "income", "rule"],
   ]);
 });
 

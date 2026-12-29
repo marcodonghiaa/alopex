@@ -1,12 +1,14 @@
-// Each transaction's flow_type is 'spend', 'income' or 'transfer',
+// Each transaction's flow_type is 'spend', 'income', 'transfer' or 'uncounted' (a credit the bank
+// says nothing about, waiting for your answer: in the balance, out of income),
 // and flow_source says who decided it. Deterministic, no AI. For a row without a flow, first wins:
 // your rule (category_rules.set_flow_type), the Transfer category from your rules or past choices
 // (category_source 'rule'), a counterparty that is one of your own accounts, the bank's code
 // (EXCHANGE: currency conversion, TOPUP: funding a wallet from your own account; every other code,
-// TRANSFER included, is used for P2P payments to friends), then the direction.
+// TRANSFER included, is used for P2P payments to friends), then the direction, or 'uncounted' for
+// an unexplained credit. A credit you answered (credit_answer) follows your answer before all of these.
 // Recent 'default' rows are looked at again: a rule or category that came later (or the Node
 // sync filling the flow first) still applies. So are recent rule transfers, once no rule or
-// Transfer category holds them any more. Rows you decided ('user', 'legacy') are never read.
+// Transfer category holds them any more. Rows you decided ('user', 'answer', 'legacy') are never read.
 // Then refunds are paired.
 import { applyGroupedUpdates, type Db, fetchByRefs, readPages } from "./batch-update.ts";
 import { errorTag } from "./log-safe.ts";
@@ -17,8 +19,10 @@ import { daysAgo } from "./today.ts";
 export const BATCH_SIZE = 200;
 const TRANSFER_CODES = new Set(["EXCHANGE", "TOPUP"]);
 const RERESOLVE_DAYS = 90;
+// resting_flow is an SQL function read as a column (PostgREST computed field): the flow a row has when
+// nothing decided it. It lives in the database only, shared with the CSV matcher and the answers.
 const FLOW_COLUMNS =
-  "user_id, entry_reference, account_uid, bank_transaction_code, credit_debit_indicator, own_counterparty, creditor_name, remittance_info, category, category_source";
+  "user_id, entry_reference, account_uid, bank_transaction_code, credit_debit_indicator, own_counterparty, creditor_name, remittance_info, category, category_source, resting_flow, credit_answer";
 
 type FlowRow = {
   user_id?: string;
@@ -31,19 +35,28 @@ type FlowRow = {
   remittance_info?: string | null;
   category?: string | null;
   category_source?: string | null;
+  resting_flow?: string | null;
+  credit_answer?: string | null;
 };
 type FlowRule = Rule & { set_flow_type: string };
 
 const direction = (row: Pick<FlowRow, "credit_debit_indicator">) => (row.credit_debit_indicator === "DBIT" ? "spend" : "income");
 
+// Where a row falls back to when nothing else decides: your answer about the credit, else its
+// direction, else 'uncounted' for a credit the bank says nothing about.
+export function atRest(row: Pick<FlowRow, "credit_debit_indicator" | "resting_flow" | "credit_answer">): { flow_type: string; flow_source: string } {
+  return { flow_type: row.resting_flow ?? direction(row), flow_source: row.credit_answer ? "answer" : "default" };
+}
+
 // A rule's 'spend' or 'income' means "not a transfer": the row keeps its direction.
 export function resolveFlow(row: FlowRow, rules: FlowRule[] = []): { flow_type: string; flow_source: string } {
+  if (row.credit_answer) return atRest(row);
   const rule = rules.find((r) => matchRule(row, r));
   if (rule) return { flow_type: rule.set_flow_type === "transfer" ? "transfer" : direction(row), flow_source: "rule" };
   if (row.category === "Transfer" && row.category_source === "rule") return { flow_type: "transfer", flow_source: "rule" };
   if (row.own_counterparty === true) return { flow_type: "transfer", flow_source: "own_account" };
   if (TRANSFER_CODES.has(row.bank_transaction_code ?? "")) return { flow_type: "transfer", flow_source: "bank" };
-  return { flow_type: direction(row), flow_source: "default" };
+  return atRest(row);
 }
 
 // Classifies batches until none is left or the time is up. The same batch coming back means its
@@ -75,26 +88,31 @@ export async function classifyAll<T extends { account_uid: string; entry_referen
 
 // Recent rows that took the direction by default, but where something stronger now applies; and
 // rule transfers whose reason is gone (you changed the Transfer category back, or the rule went).
-const RERESOLVE = [["default", ["spend", "income"]], ["rule", ["transfer"]]] as const;
+// Credits not counted yet are read with no date limit: they can wait for months, and a name, rule
+// or category that comes later still releases them.
+const RERESOLVE = [
+  { source: "default", types: ["spend", "income"], days: RERESOLVE_DAYS },
+  { source: "rule", types: ["transfer"], days: RERESOLVE_DAYS },
+  { source: "default", types: ["uncounted"], days: null },
+];
 async function reresolveDefaults(db: Db, rules: FlowRule[], timeLeft: () => boolean): Promise<number> {
   if (!timeLeft()) return 0;
-  const since = daysAgo(RERESOLVE_DAYS);
   const rows: (FlowRow & { flow_type: string; flow_source: string })[] = [];
   // ponytail: 90 days of one person's default rows, a few pages; read first, then update.
-  for (const [source, types] of RERESOLVE) {
+  for (const { source, types, days } of RERESOLVE) {
     rows.push(
-      ...await readPages<(typeof rows)[number]>((from, to) =>
-        db
+      ...await readPages<(typeof rows)[number]>((from, to) => {
+        const q = db
           .from("transactions")
           .select(`${FLOW_COLUMNS}, flow_type, flow_source`)
           .eq("flow_source", source)
           .in("flow_type", types)
-          .is("deleted_at", null)
-          .gte("booking_date", since)
+          .is("deleted_at", null);
+        return (days ? q.gte("booking_date", daysAgo(days)) : q)
           .order("account_uid")
           .order("entry_reference")
-          .range(from, to)
-      ),
+          .range(from, to);
+      }),
     );
   }
   const items = rows
@@ -171,13 +189,13 @@ function fetchRefundCandidates(db: Db): Promise<RefundRow[]> {
   );
 }
 
-type PairSide = { account_uid: string; entry_reference: string; credit_debit_indicator: string; refund_of: string | null; flow_type: string; flow_source: string | null; deleted_at: string | null };
-const SIDE_COLUMNS = "account_uid, entry_reference, credit_debit_indicator, refund_of, flow_type, flow_source, deleted_at";
+type PairSide = { account_uid: string; entry_reference: string; credit_debit_indicator: string; refund_of: string | null; flow_type: string; flow_source: string | null; deleted_at: string | null; resting_flow?: string | null; credit_answer?: string | null };
+const SIDE_COLUMNS = "account_uid, entry_reference, credit_debit_indicator, refund_of, flow_type, flow_source, deleted_at, resting_flow, credit_answer";
 
 // A pair can end up half applied: one of its two writes failed, or you moved or deleted one side.
 // The other side would stay 'refunded' for good (nothing reads 'refunded' rows), off by its amount.
 // Credits first: finish the pair when the charge is still plain spend, else count the credit as
-// income again, keeping refund_of so it can only re-pair with that same charge (never with last
+// income again (or put it back to its answer, or to not counted yet), keeping refund_of so it can only re-pair with that same charge (never with last
 // month's identical one). Then a charge no live 'refunded' credit points to counts as spend again,
 // and pairs anew below. Only rows in REFUND_SOURCES change; the window is safe for charges since
 // their refund lands after them, and a credit looks its charge up by key, with no date limit.
@@ -221,7 +239,9 @@ async function repairHalfPairs(db: Db): Promise<number> {
       liveCredits.add(keyOf(charge));
       items.push({ ...charge, update: { flow_type: "refunded" }, guardColumn: "flow_source", guardIn: REFUND_SOURCES, alsoIn: ["flow_type", ["spend"]] as [string, string[]] });
     } else if (fixable(c)) {
-      items.push({ ...c, update: { flow_type: "income" }, guardColumn: "flow_source", guardIn: REFUND_SOURCES, alsoIn: ["flow_type", ["refunded"]] as [string, string[]] });
+      const rest = atRest(c);
+      const update = rest.flow_type === "income" && rest.flow_source === "default" ? { flow_type: "income" } : rest;
+      items.push({ ...c, update, guardColumn: "flow_source", guardIn: REFUND_SOURCES, alsoIn: ["flow_type", ["refunded"]] as [string, string[]] });
     }
   }
   for (const d of refunded) {

@@ -25,7 +25,7 @@ Your data lives in your own Supabase project. No SaaS, no subscription.
 | 🏦 **Bank sync** | PSD2 open banking via [Enable Banking](https://enablebanking.com): Revolut, Wise, Fineco and 2000+ other European banks. Multi-user. |
 | 🏷️ **Categorization** | Your own `category_rules` first, Gemini for the rest. Hand-set categories are never overwritten. The Gemini key is recommended but optional: without it, or when Gemini fails, your rules still run. |
 | 🔁 **Subscription detection** | Every transaction is marked `Subscription` or `One-time`. |
-| 🔀 **Flow detection** | `spend`, `income` or `transfer`, so exchanges and top-ups don't count as income. |
+| 🔀 **Flow detection** | `spend`, `income` or `transfer`, so exchanges and top-ups don't count as income. A credit the bank says nothing about is `uncounted`: in your balance, not in your income. |
 | 📈 **Portfolio and crypto** | Prices from Yahoo Finance, Coinbase (read-only key) and CoinGecko. |
 | 💱 **FX** | Daily EUR rates from Frankfurter/ECB, history backfilled on first run. |
 | 🔔 **"Worth it?" prompts** | Web Push after discretionary purchases. |
@@ -50,7 +50,7 @@ flowchart LR
 `npx create-alopex` schedules everything with pg_cron inside your Supabase project ([`20261118000000_schedule_sync.sql`](supabase/migrations/20261118000000_schedule_sync.sql), times in [`20261224000000_bank_sync_hours.sql`](supabase/migrations/20261224000000_bank_sync_hours.sql)). **4 times a day**, at 05:17, 11:17, 16:17 and 21:17 UTC (06, 12, 17, 22 CET; banks typically cap unattended access at about 4 calls a day per account, so there is no night run), for every linked user:
 
 1. `sync-bank` pulls balances and new transactions, with a 7-day overlap because banks post late, and marks payments between your own accounts.
-2. `post-sync` fills merchant keys, applies your rules and past choices, then Gemini, for categories; marks `Subscription` or `One-time`; categorizes Splitwise expenses; marks `spend`, `income` or `transfer` (your flow rules, your own accounts, the bank's code); suggests transfer pairs; then pairs each card refund with its original charge (same account, merchant, amount and currency, within 90 days) and marks both `refunded` so neither counts. A flow you set by hand, or a transfer from a rule, is never changed. Refund pairing also covers rows a rule marked "not a transfer" and rows synced before flows were tracked (`legacy`).
+2. `post-sync` fills merchant keys, applies your rules and past choices, then Gemini, for categories; marks `Subscription` or `One-time`; categorizes Splitwise expenses; marks `spend`, `income` or `transfer` (your flow rules, your own accounts, the bank's code), or `uncounted` for a credit with no name, text or code; suggests transfer pairs; then pairs each card refund with its original charge (same account, merchant, amount and currency, within 90 days) and marks both `refunded` so neither counts. A flow you set by hand, or a transfer from a rule, is never changed. Refund pairing also covers rows a rule marked "not a transfer" and rows synced before flows were tracked (`legacy`).
 3. `sync-prices` stores daily EUR rates and prices your stocks, ETFs and crypto.
 4. `detect-recurring` updates the subscription radar.
 

@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### A payback closes one person's share, and can be undone
+- **Migration:** `20270213000000_payback_on_shares`. Apply it with `supabase db push --linked`, after `20270212000000_payment_shares` (one push applies both, in order). No function or dashboard change.
+- What changes: a payback is money a friend sends back to you. It could only close a whole bill with one name on it. The database can now let it pay one person's share of a bill, in full or in part: on a lunch of 80 split by four, the 20 from Anna closes only Anna's share. It still never counts as income. Money that fits no share is reported as not placed. Undoing a payback reopens only what that payback paid. The dashboard does not show the choice of shares yet; a later dashboard update does. Until then "record payback" keeps working, and on a payment with saved amounts per person it now pays that person's share. New: a payment with a payback on it cannot be deleted until you undo the payback ("This payment has a payback on it. Undo the payback first."). Bills and paybacks you already have are not changed.
+- **Roll back:** undo the paybacks that paid only one person's share first, because the older undo cannot reopen those. Then run `supabase/rollbacks/20270213000000_payback_on_shares.down.sql`, then `supabase migration repair --status reverted 20270213000000 --linked`. Roll this one back before `20270212000000_payment_shares`.
+
 ### A split payment knows what each person owes and has paid
 - **Migration:** `20270212000000_payment_shares`. Apply it with `supabase db push --linked`. No function or dashboard change.
 - What changes: a split payment only stored your part and a list of names, so everyone owed an equal part and a bill was either open or settled. The database can now store a different amount for each person, and that one person paid all or some of their share. Payments you split before are not changed: their names still owe equal parts. The dashboard does not show or edit the new amounts yet; a later dashboard update does. "Settle all" keeps working. On a payment with saved shares, opening it again also removes earlier payments that were marked by hand, but never what a payback paid.

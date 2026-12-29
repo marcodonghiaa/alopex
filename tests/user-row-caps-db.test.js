@@ -58,6 +58,8 @@ test('per-user row caps', { skip }, async (t) => {
   });
 
   await t.test('rollback removes the caps; re-apply works', () => {
+    // Newest first: the tables of payment_shares use the cap function too.
+    applySql('supabase/rollbacks/20270212000000_payment_shares.down.sql');
     applySql(`supabase/rollbacks/${NAME}.down.sql`);
     assert.doesNotMatch(addHoldings(A, 600, 601), /ERROR/);
     applySql(`supabase/migrations/${NAME}.sql`);

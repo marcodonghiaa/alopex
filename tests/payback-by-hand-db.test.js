@@ -237,3 +237,142 @@ test('a payback in a foreign currency', { skip }, async (t) => {
     assert.match(paidInFull('from-anna', 18), /The difference is too big to count as paid in full/);
   });
 });
+
+test('a payback and the Splitwise file', { skip }, async (t) => {
+  const db = fullChainDb('payback_splitwise_file');
+  t.after(db.drop);
+  const { admin, as } = db;
+  admin(seed);
+  const { clear, pay, came, split, apply, undo, shares, settled, income } = world(db);
+  const lunch = () => {
+    clear();
+    admin('delete from public.splitwise_expenses');
+    pay('lunch', 80);
+    split('lunch', 20, { Anna: 60 });
+  };
+  // Imports a file with one expense of 20, linked to a payment, and gives the id that undoes it.
+  let batches = 0;
+  const importFile = (ref, { account = BANK, links = [] } = {}) => {
+    const batch = `cccccccc-0000-0000-0000-${String(++batches).padStart(12, '0')}`;
+    const rows = [{ fingerprint: `row-${batches}`, booking_date: '2027-01-20', description: 'Trip', category: 'Travel', amount: 20, currency: 'EUR', linked_account_uid: account, linked_entry_reference: ref }];
+    ok(as(A, `select public.import_splitwise('${batch}', 'Trip', '2027-01-01', '2027-01-31', '${JSON.stringify(rows)}'::jsonb, '${JSON.stringify(links)}'::jsonb)`));
+    return batch;
+  };
+  const undoImport = (batch) => JSON.parse(ok(as(A, `select public.undo_splitwise_import('${batch}')`)));
+  const linked = (ref) => admin(`select import_batch_id is not null from public.transactions where entry_reference = '${ref}'`);
+  const flow = (ref) => admin(`select coalesce(flow_type, 'none') from public.transactions where entry_reference = '${ref}'`);
+
+  await t.test('importing a file that names a recorded payback, then undoing the import, leaves the payback alone', () => {
+    lunch();
+    came('from-anna', 60);
+    ok(apply('from-anna', { lunch: 60 }));
+    const batch = importFile('from-anna');
+    assert.strictEqual(linked('from-anna'), 'f', 'the site hides Undo on a payment linked to an import');
+    assert.strictEqual(income(), '0');
+    assert.strictEqual(shares('lunch'), 'Anna 60-60=0');
+
+    undoImport(batch);
+    assert.strictEqual(flow('from-anna'), 'transfer');
+    assert.strictEqual(income(), '0');
+    assert.strictEqual(shares('lunch'), 'Anna 60-60=0');
+    ok(undo('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
+    assert.strictEqual(income(), '60');
+  });
+
+  await t.test('a payback an older import already marked: undoing that import only takes the mark off', () => {
+    lunch();
+    came('from-anna', 60);
+    ok(apply('from-anna', { lunch: 60 }));
+    const batch = importFile(null, { account: null });
+    // What import_splitwise did before 20270215000000.
+    admin(`update public.transactions set import_batch_id = '${batch}' where entry_reference = 'from-anna'`);
+
+    undoImport(batch);
+    assert.strictEqual(linked('from-anna'), 'f');
+    assert.strictEqual(flow('from-anna'), 'transfer');
+    assert.strictEqual(income(), '0', 'counted as income while it also lowers what Anna owes');
+    assert.strictEqual(shares('lunch'), 'Anna 60-60=0');
+    ok(undo('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
+    assert.strictEqual(income(), '60');
+  });
+
+  await t.test('a payment an import already took is refused; after undoing the import it can be a payback', () => {
+    lunch();
+    came('from-anna', 60);
+    const batch = importFile('from-anna', { links: [{ account_uid: BANK, entry_reference: 'from-anna', action: 'mark_transfer' }] });
+    assert.strictEqual(income(), '0');
+    assert.match(apply('from-anna', { lunch: 60 }), /ERROR: .*Payment not found/);
+    assert.strictEqual(shares('lunch'), 'Anna 60-0=60', 'counted by the import only');
+
+    undoImport(batch);
+    assert.strictEqual(income(), '60');
+    ok(apply('from-anna', { lunch: 60 }));
+    assert.strictEqual(income(), '0');
+    assert.strictEqual(shares('lunch'), 'Anna 60-60=0');
+    ok(undo('from-anna'));
+    assert.strictEqual(income(), '60');
+    assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
+  });
+
+  for (const [what, paid, open, closed] of [['partly', 20, 40, 'f'], ['fully', 60, 0, 't']]) {
+    await t.test(`importing a file that names a bill ${what} paid by a payback, then undoing the import, keeps the payback`, () => {
+      lunch();
+      came('from-anna', paid);
+      ok(apply('from-anna', { lunch: paid }));
+      const batch = importFile('lunch', { account: ACC });
+      assert.strictEqual(shares('lunch'), 'none', 'Splitwise says who owes what while the bill is linked');
+      assert.strictEqual(linked('from-anna'), 'f');
+
+      undoImport(batch);
+      assert.strictEqual(shares('lunch'), `Anna 60-${paid}=${open}`);
+      assert.strictEqual(settled('lunch'), closed);
+      assert.strictEqual(income(), '0');
+      ok(undo('from-anna'));
+      assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
+      assert.strictEqual(settled('lunch'), 'f');
+      assert.strictEqual(income(), String(paid));
+    });
+  }
+
+  await t.test('a payback undone while its bill is linked to an import stays undone after the import goes', () => {
+    lunch();
+    came('from-anna', 60);
+    ok(apply('from-anna', { lunch: 60 }));
+    const batch = importFile('lunch', { account: ACC });
+    ok(undo('from-anna'));
+    assert.strictEqual(income(), '60');
+    undoImport(batch);
+    assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
+    assert.strictEqual(settled('lunch'), 'f');
+  });
+});
+
+test('paybacks marked by an import before this change', { skip }, async (t) => {
+  const db = fullChainDb('payback_old_import_mark', { upTo: '20270215000000_payback_by_hand' });
+  t.after(db.drop);
+  const { admin, as, applySql } = db;
+  admin(seed);
+  const { pay, came, split, apply, undo, shares, income } = world(db);
+  const batch = 'cccccccc-0000-0000-0000-000000000001';
+  pay('lunch', 80);
+  split('lunch', 20, { Anna: 60 });
+  came('from-anna', 60);
+  ok(apply('from-anna', { lunch: 60 }));
+  // An imported settle-up that is no payback, and one the user said is not a payback.
+  came('settle-up', 5, { flow_type: "'transfer'" });
+  came('not-a-payback', 7, { payback_contact: "''" });
+  admin(`update public.transactions set import_batch_id = '${batch}' where account_uid = '${BANK}'`);
+  applySql('supabase/migrations/20270215000000_payback_by_hand.sql');
+
+  await t.test('the payback can be undone again; other imported payments keep their link', () => {
+    assert.strictEqual(
+      admin("select string_agg(entry_reference, ', ' order by entry_reference) from public.transactions where import_batch_id is not null"),
+      'not-a-payback, settle-up');
+    assert.strictEqual(income(), '7');
+    ok(undo('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
+    assert.strictEqual(income(), '67');
+  });
+});

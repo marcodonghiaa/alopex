@@ -355,5 +355,4 @@ $function$;
 
 drop function public.can_be_payback(public.transactions);
 drop function public.value_in_payback(numeric, text, text, date);
-drop function public.rate_on(text, date);
 alter table public.transactions drop column payback_prior_source;

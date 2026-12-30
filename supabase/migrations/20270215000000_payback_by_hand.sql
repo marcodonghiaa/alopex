@@ -1,7 +1,8 @@
 -- A payback marked by hand: also a payment wrongly marked as a transfer, also in another currency than the
 -- bill. And a Splitwise import leaves a payment that is already a payback alone.
 
--- Who decided the flow before the payback, so undo gives back exactly what was there.
+-- Who decided the flow before the payback. Kept for a type the user set and for a transfer, so undo gives
+-- those back as they were; any other payment goes back to the type the app works out.
 alter table public.transactions add column if not exists payback_prior_source text;
 
 -- Which payments the user may mark as a payback. payback_eligible stays narrower: automatic matching and
@@ -35,24 +36,6 @@ $$;
 revoke execute on function public.can_be_payback(public.transactions) from public, anon;
 grant execute on function public.can_be_payback(public.transactions) to authenticated;
 
--- What one unit of a currency was worth in euro on a day: the newest rate on or before it. Null when no
--- rate is known. Only the euro is worth 1 without one.
-create or replace function public.rate_on(p_currency text, p_day date)
-returns numeric
-language sql
-stable
-security invoker
-set search_path = ''
-as $$
-  select coalesce(
-    (select r.rate_to_eur from public.fx_rates r
-      where r.currency = p_currency and r.date <= p_day
-      order by r.date desc limit 1),
-    case when p_currency = 'EUR' then 1::numeric end);
-$$;
-revoke execute on function public.rate_on(text, date) from public, anon;
-grant execute on function public.rate_on(text, date) to authenticated;
-
 -- What an open share is worth in the currency of the payback, on the day the payback arrived. The same
 -- currency needs no rate. Null when a rate is missing.
 create or replace function public.value_in_payback(p_open numeric, p_currency text, p_payback_currency text, p_day date)
@@ -63,7 +46,7 @@ security invoker
 set search_path = ''
 as $$
   select case when p_currency = p_payback_currency then p_open
-              else round(p_open * public.rate_on(p_currency, p_day) / nullif(public.rate_on(p_payback_currency, p_day), 0), 2) end;
+              else round(p_open * public.fx_rate_to_eur(p_currency, p_day) / nullif(public.fx_rate_to_eur(p_payback_currency, p_day), 0), 2) end;
 $$;
 revoke execute on function public.value_in_payback(numeric, text, text, date) from public, anon;
 grant execute on function public.value_in_payback(numeric, text, text, date) to authenticated;
@@ -155,6 +138,7 @@ declare
   uid uuid := auth.uid();
   v_contact text := btrim(coalesce(p_contact, ''));
   v_credit public.transactions%rowtype;
+  v_keep boolean;
   v_rate numeric;
   v_left numeric;
   v_share record;
@@ -184,7 +168,7 @@ begin
   if not public.can_be_payback(v_credit) then raise exception 'Payment not found'; end if;
 
   v_left := v_credit.amount;
-  v_rate := public.rate_on(v_credit.currency, v_credit.booking_date);
+  v_rate := public.fx_rate_to_eur(v_credit.currency, v_credit.booking_date);
 
   -- Money in the payback that was put on no share. A "paid in full" takes it along.
   select greatest(v_credit.amount - coalesce(sum(x.amount), 0), 0) into v_extra
@@ -234,7 +218,7 @@ begin
     -- The full value pays exactly what is open, so rounding never leaves a cent behind.
     v_paid := case when v_sent >= v_value then v_open
                    when v_currency = v_credit.currency then v_sent
-                   else least(round(v_sent * v_rate / public.rate_on(v_currency, v_credit.booking_date), 2), v_open) end;
+                   else least(round(v_sent * v_rate / public.fx_rate_to_eur(v_currency, v_credit.booking_date), 2), v_open) end;
     if v_paid <= 0 then raise exception 'Choose an amount'; end if;
 
     -- "Paid in full" writes off what the exchange rate left open. Before pay_share, which closes the
@@ -249,13 +233,14 @@ begin
     v_left := v_left - v_sent;
   end loop;
 
+  -- A type set by hand and a transfer are kept for undo; the rest goes back to the app.
+  v_keep := coalesce(v_credit.flow_source = 'user' or v_credit.flow_type = 'transfer', false);
   -- flow_source 'user': rules and transfer matching leave the payment alone while it is a payback.
   -- The setting lets this function write both flow columns itself, past the triggers for user edits.
   perform set_config('alopex.broker_match', 'on', true);
   update public.transactions t set payback_contact = v_contact, flow_type = 'transfer', flow_source = 'user',
-         -- A type set by hand and a transfer are kept for undo; the rest goes back to the app.
-         payback_prior_flow = case when v_credit.flow_source = 'user' or v_credit.flow_type = 'transfer' then v_credit.flow_type end,
-         payback_prior_source = case when v_credit.flow_source = 'user' or v_credit.flow_type = 'transfer' then v_credit.flow_source end
+         payback_prior_flow = case when v_keep then v_credit.flow_type end,
+         payback_prior_source = case when v_keep then v_credit.flow_source end
    where t.user_id = uid and t.account_uid = p_account and t.entry_reference = p_ref;
   perform set_config('alopex.broker_match', 'off', true);
 
@@ -268,8 +253,8 @@ $$;
 revoke execute on function public.apply_payback(uuid, text, text, jsonb, boolean) from public, anon;
 grant execute on function public.apply_payback(uuid, text, text, jsonb, boolean) to authenticated;
 
--- As before (20270208000000), and the shares this payback paid open again. It writes the shares, so it
--- now runs with the owner's rights: every statement is tied to the signed-in user.
+-- As in 20270213000000, except that a payment that was a transfer becomes that transfer again, set by the
+-- same source as before.
 create or replace function public.undo_payback(p_account uuid, p_ref text, p_forget boolean default false)
 returns jsonb
 language plpgsql
@@ -334,7 +319,8 @@ revoke execute on function public.undo_payback(uuid, text, boolean) from public,
 grant execute on function public.undo_payback(uuid, text, boolean) to authenticated;
 
 -- As in 20270209000000, except that a payment already recorded as a payback is not marked as part of the
--- import. The mark hid its Undo, and undoing the import then changed what the payback counts as.
+-- import. The mark hid its Undo, and undoing the import then changed what the payback counts as. It also
+-- takes the payback lock now.
 create or replace function public.import_splitwise(
   p_batch uuid, p_group text, p_from date, p_to date, p_shares jsonb, p_links jsonb
 ) returns jsonb
@@ -463,7 +449,8 @@ begin
 end;
 $function$;
 
--- As in 20261213000000, except that a payment recorded as a payback stays one.
+-- As in 20261213000000, except that a payment recorded as a payback stays one, and that it
+-- takes the payback lock.
 create or replace function public.undo_splitwise_import(p_batch uuid) returns jsonb
 language plpgsql
 set search_path = public

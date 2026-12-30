@@ -159,7 +159,8 @@ test('a payback pays shares', { skip }, async (t) => {
     assert.match(raw("'{}'"), /Shares required/);
     assert.match(apply('from-anna', { lunch: 20 }, 'Ben'), /This person does not owe anything on this payment/);
     assert.match(apply('from-anna', { nothing: 20 }), /Payment not found/);
-    assert.match(apply('from-anna', { dollars: 20 }), /another currency/);
+    // Counted in the currency of the payback: 20 dollars at 0.5 are only 10 euro.
+    assert.match(apply('from-anna', { dollars: 20 }), /That is more than is still open/);
     assert.match(raw(`'[{"account_uid":"${ACC_B}","entry_reference":"of-b","amount":20}]'`), /Payment not found/);
     for (const name of ['', '  ', 'Not assigned', 'not ASSIGNED ']) {
       assert.match(apply('from-anna', { lunch: 20 }, name), /Contact required/);

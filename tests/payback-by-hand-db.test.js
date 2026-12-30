@@ -135,3 +135,105 @@ test('a payback marked by hand', { skip }, async (t) => {
     assert.deepStrictEqual(suggested(preview('from-anna')), { lunch: 20 });
   });
 });
+
+test('a payback in a foreign currency', { skip }, async (t) => {
+  const db = fullChainDb('payback_currencies');
+  t.after(db.drop);
+  const { admin, as } = db;
+  admin(seed);
+  const { clear, pay, came, split, preview, apply, undo, shares, settled } = world(db);
+  // On the arrival day (20 January, no rate of its own) one dollar is worth 0.90 euro, from the 18th.
+  const rates = () => admin(`delete from public.fx_rates; insert into public.fx_rates (date, currency, rate_to_eur) values
+    ('2027-01-10', 'USD', 0.8), ('2027-01-18', 'USD', 0.9), ('2027-01-21', 'USD', 0.5)`);
+  // Anna owes 20 dollars, worth 18 euro on the arrival day.
+  const dollarLunch = () => {
+    clear();
+    rates();
+    pay('lunch', 80, { currency: "'USD'" });
+    split('lunch', 40, { Anna: 20, Ben: 20 });
+  };
+  // What the preview says about the first share: open value in the payback's currency, suggested amount, question.
+  const offer = (ref) => {
+    const p = JSON.parse(ok(preview(ref)));
+    const [s] = p.shares;
+    return { open: s.open, value: s.open_value, amount: s.amount, ask: s.ask_paid_in_full, not_placed: p.not_placed };
+  };
+  // Answers "paid in full?" with yes.
+  const paidInFull = (ref, amount) => as(A, `select public.apply_payback('${BANK}', '${ref}', 'Anna',
+    '${JSON.stringify([{ account_uid: ACC, entry_reference: 'lunch', amount, paid_in_full: true }])}'::jsonb)`);
+
+  await t.test('bill and payback in the same foreign currency are compared in that currency, with no rate needed', () => {
+    dollarLunch();
+    admin('delete from public.fx_rates');
+    came('from-anna', 20, { currency: "'USD'" });
+    assert.deepStrictEqual(suggested(preview('from-anna')), { lunch: 20 });
+    assert.strictEqual(JSON.parse(ok(apply('from-anna', { lunch: 20 }))).not_placed, 0);
+    assert.strictEqual(shares('lunch'), 'Anna 20-20=0, Ben 20-0=20');
+  });
+
+  await t.test('a bill in another currency is worth its value on the day the payback arrived', () => {
+    dollarLunch();
+    came('from-anna', 18);
+    assert.deepStrictEqual(offer('from-anna'), { open: 20, value: 18, amount: 18, ask: false, not_placed: 0 });
+    assert.strictEqual(JSON.parse(ok(apply('from-anna', { lunch: 18 }))).not_placed, 0);
+    assert.strictEqual(shares('lunch'), 'Anna 20-20=0, Ben 20-0=20');
+    ok(undo('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20');
+  });
+
+  await t.test('no known rate: the bill is not suggested, and picking it is refused', () => {
+    dollarLunch();
+    admin('delete from public.fx_rates');
+    came('from-anna', 18);
+    assert.deepStrictEqual(JSON.parse(ok(preview('from-anna'))).shares, []);
+    assert.match(apply('from-anna', { lunch: 18 }), /There is no exchange rate for the day this payback arrived/);
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20');
+  });
+
+  await t.test('up to 3% short: asks "paid in full?", and yes closes the debt and ignores the difference', () => {
+    dollarLunch();
+    came('from-anna', 17.46); // 3% of 18 is 0.54: exactly the limit
+    assert.deepStrictEqual(offer('from-anna'), { open: 20, value: 18, amount: 17.46, ask: true, not_placed: 0 });
+    assert.strictEqual(JSON.parse(ok(paidInFull('from-anna', 17.46))).not_placed, 0);
+    assert.strictEqual(shares('lunch'), 'Anna 20-20=0, Ben 20-0=20');
+    ok(undo('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20', 'undo also takes back the ignored difference');
+  });
+
+  await t.test('answering no leaves the difference open', () => {
+    dollarLunch();
+    came('from-anna', 17.5);
+    ok(apply('from-anna', { lunch: 17.5 })); // 17.50 euro at 0.90 are 19.44 dollars
+    assert.strictEqual(shares('lunch'), 'Anna 20-19.44=0.56, Ben 20-0=20');
+  });
+
+  await t.test('more than 3% short, or in the same currency: no question, and a yes is refused', () => {
+    dollarLunch();
+    came('from-anna', 17.45);
+    assert.deepStrictEqual(offer('from-anna'), { open: 20, value: 18, amount: 17.45, ask: false, not_placed: 0 });
+    assert.match(paidInFull('from-anna', 17.45), /The difference is too big to count as paid in full/);
+    came('in-dollars', 19.9, { currency: "'USD'" });
+    assert.deepStrictEqual(offer('in-dollars'), { open: 20, value: 20, amount: 19.9, ask: false, not_placed: 0 });
+    assert.match(paidInFull('in-dollars', 19.9), /Only a payment in another currency can be counted as paid in full/);
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20', 'a refused answer writes nothing');
+  });
+
+  await t.test('up to 3% too much: yes ignores that too and nothing is left "not placed", no leaves it not placed', () => {
+    // What later screens subtract from the payback to find the money that is not placed.
+    const placed = () => as(A, "select sum(payback_amount) from public.payback_uses where payback_ref = 'from-anna'");
+    dollarLunch();
+    came('from-anna', 18.54); // 0.54 above 18: exactly the limit
+    assert.deepStrictEqual(offer('from-anna'), { open: 20, value: 18, amount: 18, ask: true, not_placed: 0.54 });
+    assert.strictEqual(JSON.parse(ok(paidInFull('from-anna', 18))).not_placed, 0);
+    assert.strictEqual(shares('lunch'), 'Anna 20-20=0, Ben 20-0=20');
+    assert.strictEqual(placed(), '18.54');
+    ok(undo('from-anna'));
+    assert.strictEqual(JSON.parse(ok(apply('from-anna', { lunch: 18 }))).not_placed, 0.54);
+    assert.strictEqual(placed(), '18');
+
+    dollarLunch();
+    came('from-anna', 18.55);
+    assert.deepStrictEqual(offer('from-anna'), { open: 20, value: 18, amount: 18, ask: false, not_placed: 0.55 });
+    assert.match(paidInFull('from-anna', 18), /The difference is too big to count as paid in full/);
+  });
+});

@@ -35,6 +35,39 @@ $$;
 revoke execute on function public.can_be_payback(public.transactions) from public, anon;
 grant execute on function public.can_be_payback(public.transactions) to authenticated;
 
+-- What one unit of a currency was worth in euro on a day: the newest rate on or before it. Null when no
+-- rate is known. Only the euro is worth 1 without one.
+create or replace function public.rate_on(p_currency text, p_day date)
+returns numeric
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select coalesce(
+    (select r.rate_to_eur from public.fx_rates r
+      where r.currency = p_currency and r.date <= p_day
+      order by r.date desc limit 1),
+    case when p_currency = 'EUR' then 1::numeric end);
+$$;
+revoke execute on function public.rate_on(text, date) from public, anon;
+grant execute on function public.rate_on(text, date) to authenticated;
+
+-- What an open share is worth in the currency of the payback, on the day the payback arrived. The same
+-- currency needs no rate. Null when a rate is missing.
+create or replace function public.value_in_payback(p_open numeric, p_currency text, p_payback_currency text, p_day date)
+returns numeric
+language sql
+stable
+security invoker
+set search_path = ''
+as $$
+  select case when p_currency = p_payback_currency then p_open
+              else round(p_open * public.rate_on(p_currency, p_day) / nullif(public.rate_on(p_payback_currency, p_day), 0), 2) end;
+$$;
+revoke execute on function public.value_in_payback(numeric, text, text, date) from public, anon;
+grant execute on function public.value_in_payback(numeric, text, text, date) to authenticated;
+
 -- What a payback could pay: every open share of that person, oldest first, each with the amount to
 -- suggest (0: not suggested). Writes nothing.
 create or replace function public.preview_payback(p_account uuid, p_ref text, p_contact text)
@@ -63,28 +96,43 @@ begin
 
   select coalesce(jsonb_agg(jsonb_build_object(
            'account_uid', s.account_uid, 'entry_reference', s.entry_reference, 'person', s.person,
-           'booking_date', s.booking_date, 'currency', s.currency, 'open', s.open, 'amount', s.amount)
+           'booking_date', s.booking_date, 'currency', s.currency, 'open', s.open,
+           'open_value', s.open_value, 'amount', s.amount,
+           -- A small gap in another currency is most likely the exchange rate: ask, never decide.
+           'ask_paid_in_full', s.currency <> v_credit.currency and s.amount > 0
+             and s.gap <> 0 and abs(s.gap) <= 0.03 * s.open_value)
            order by s.nr), '[]'::jsonb),
          coalesce(sum(s.amount), 0)
     into v_shares, v_placed
     from (
-      -- One share of exactly this amount wins (the oldest such one). Otherwise oldest first, the last
-      -- one in part.
-      select o.*, case when min(o.nr) filter (where o.open = v_credit.amount) over () is null
-                       then greatest(least(o.open, v_credit.amount - o.older), 0)
-                       when o.nr = min(o.nr) filter (where o.open = v_credit.amount) over () then o.open
-                       else 0 end as amount
+      -- The gap of a share: what stays open of it, or (below zero, on the last share paid) the money
+      -- that is left over once every share is paid.
+      select a.*, a.open_value - a.amount
+                  - case when a.nr = max(a.nr) filter (where a.amount > 0) over ()
+                         then v_credit.amount - sum(a.amount) over () else 0 end as gap
         from (
-          select p.account_uid, p.entry_reference, p.person, p.booking_date, p.currency, p.open,
-                 row_number() over w as nr, sum(p.open) over w - p.open as older
-            from public.person_shares p
-            -- Money out only: a split refund that came in is money you owe them.
-            join public.transactions t on t.user_id = p.user_id and t.account_uid = p.account_uid
-             and t.entry_reference = p.entry_reference and t.credit_debit_indicator = 'DBIT'
-           where p.user_id = uid and p.person_key = lower(v_contact) and p.open > 0
-             and p.currency = v_credit.currency
-          window w as (order by p.booking_date, p.entry_reference, p.account_uid)
-        ) o
+          -- One share of exactly this amount wins (the oldest such one). Otherwise oldest first, the last
+          -- one in part.
+          select o.*, case when min(o.nr) filter (where o.open_value = v_credit.amount) over () is null
+                           then greatest(least(o.open_value, v_credit.amount - o.older), 0)
+                           when o.nr = min(o.nr) filter (where o.open_value = v_credit.amount) over () then o.open_value
+                           else 0 end as amount
+            from (
+              select p.account_uid, p.entry_reference, p.person, p.booking_date, p.currency, p.open, v.open_value,
+                     row_number() over w as nr, sum(v.open_value) over w - v.open_value as older
+                from public.person_shares p
+                -- Money out only: a split refund that came in is money you owe them.
+                join public.transactions t on t.user_id = p.user_id and t.account_uid = p.account_uid
+                 and t.entry_reference = p.entry_reference and t.credit_debit_indicator = 'DBIT'
+               -- Everything is compared in the currency of the payback. A bill with no known rate is left out.
+               cross join lateral (
+                 select public.value_in_payback(p.open, p.currency, v_credit.currency, v_credit.booking_date) as open_value
+               ) v
+               where p.user_id = uid and p.person_key = lower(v_contact) and p.open > 0
+                 and v.open_value is not null
+              window w as (order by p.booking_date, p.entry_reference, p.account_uid)
+            ) o
+        ) a
     ) s;
 
   return jsonb_build_object('shares', v_shares, 'not_placed', v_credit.amount - v_placed, 'currency', v_credit.currency);
@@ -112,6 +160,10 @@ declare
   v_share record;
   v_currency text;
   v_open numeric;
+  v_value numeric;
+  v_paid numeric;
+  v_extra numeric;
+  v_sent numeric;
   v_linked boolean := false;
 begin
   if uid is null then raise exception 'Not signed in'; end if;
@@ -132,15 +184,15 @@ begin
   if not public.can_be_payback(v_credit) then raise exception 'Payment not found'; end if;
 
   v_left := v_credit.amount;
-  v_rate := coalesce(
-    (select r.rate_to_eur from public.fx_rates r
-      where r.currency = v_credit.currency and r.date <= v_credit.booking_date
-      order by r.date desc limit 1),
-    case when v_credit.currency = 'EUR' then 1::numeric end);
+  v_rate := public.rate_on(v_credit.currency, v_credit.booking_date);
+
+  -- Money in the payback that was put on no share. A "paid in full" takes it along.
+  select greatest(v_credit.amount - coalesce(sum(x.amount), 0), 0) into v_extra
+    from jsonb_to_recordset(p_shares) as x(amount numeric);
 
   for v_share in
-    select x.account_uid, x.entry_reference, x.amount
-      from jsonb_to_recordset(p_shares) as x(account_uid uuid, entry_reference text, amount numeric)
+    select x.account_uid, x.entry_reference, x.amount, coalesce(x.paid_in_full, false) as paid_in_full
+      from jsonb_to_recordset(p_shares) as x(account_uid uuid, entry_reference text, amount numeric, paid_in_full boolean)
   loop
     if v_share.amount is null or v_share.amount <= 0 then raise exception 'Choose an amount'; end if;
     select t.currency into v_currency from public.transactions t
@@ -148,17 +200,28 @@ begin
        and t.credit_debit_indicator = 'DBIT' and t.deleted_at is null
      for update;
     if not found then raise exception 'Payment not found'; end if;
-    if v_currency is distinct from v_credit.currency then
-      raise exception 'This payment is in another currency than the payback';
-    end if;
 
     select p.open into v_open from public.person_shares p
      where p.user_id = uid and p.account_uid = v_share.account_uid and p.entry_reference = v_share.entry_reference
        and p.person_key = lower(v_contact);
     if not found then raise exception 'This person does not owe anything on this payment'; end if;
     if v_open <= 0 then raise exception 'This share is already paid'; end if;
-    if v_share.amount > v_open then raise exception 'That is more than is still open'; end if;
+    -- The amounts come in the currency of the payback; the share is paid in the currency of the bill.
+    v_value := public.value_in_payback(v_open, v_currency, v_credit.currency, v_credit.booking_date);
+    if v_value is null then raise exception 'There is no exchange rate for the day this payback arrived'; end if;
+    if v_share.amount > v_value then raise exception 'That is more than is still open'; end if;
     if v_share.amount > v_left then raise exception 'The shares add up to more than this payment'; end if;
+    v_sent := v_share.amount;
+    if v_share.paid_in_full then
+      v_sent := v_share.amount + v_extra;
+      v_extra := 0;
+      if v_currency = v_credit.currency then
+        raise exception 'Only a payment in another currency can be counted as paid in full';
+      end if;
+      if abs(v_sent - v_value) > 0.03 * v_value then
+        raise exception 'The difference is too big to count as paid in full';
+      end if;
+    end if;
 
     -- A bill from before shares existed: save the equal parts it is read with, so one can be paid.
     insert into public.payment_shares (user_id, account_uid, entry_reference, person, amount, position)
@@ -168,9 +231,22 @@ begin
        and p.entry_reference = v_share.entry_reference and p.owed > 0
     on conflict (account_uid, entry_reference, person_key) do nothing;
 
-    perform public.pay_share(uid, v_share.account_uid, v_share.entry_reference, lower(v_contact), v_share.amount,
-                             p_account, p_ref, v_share.amount, v_credit.currency, v_share.amount * v_rate);
-    v_left := v_left - v_share.amount;
+    -- The full value pays exactly what is open, so rounding never leaves a cent behind.
+    v_paid := case when v_sent >= v_value then v_open
+                   when v_currency = v_credit.currency then v_sent
+                   else least(round(v_sent * v_rate / public.rate_on(v_currency, v_credit.booking_date), 2), v_open) end;
+    if v_paid <= 0 then raise exception 'Choose an amount'; end if;
+
+    -- "Paid in full" writes off what the exchange rate left open. Before pay_share, which closes the
+    -- bill once every share is paid.
+    if v_share.paid_in_full and v_paid < v_open then
+      insert into public.payback_uses (user_id, kind, bill_account, bill_ref, person_key, amount, payback_account, payback_ref)
+      values (uid, 'gap_ignored', v_share.account_uid, v_share.entry_reference, lower(v_contact), v_open - v_paid, p_account, p_ref);
+    end if;
+
+    perform public.pay_share(uid, v_share.account_uid, v_share.entry_reference, lower(v_contact), v_paid,
+                             p_account, p_ref, v_sent, v_credit.currency, v_sent * v_rate);
+    v_left := v_left - v_sent;
   end loop;
 
   -- flow_source 'user': rules and transfer matching leave the payment alone while it is a payback.

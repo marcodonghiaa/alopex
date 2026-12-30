@@ -53,7 +53,7 @@ test('a payback marked by hand', { skip }, async (t) => {
   t.after(db.drop);
   const { admin, as } = db;
   admin(seed);
-  const { clear, pay, came, split, preview, apply, record, undo, byHand, shares, settled, income } = world(db);
+  const { clear, pay, came, split, preview, apply, undo, shares, income } = world(db);
   // What the payment counts as, and who decided it: "transfer rule".
   const flow = (ref) => admin(`select coalesce(flow_type, 'none') || ' ' || coalesce(flow_source, 'none') from public.transactions where entry_reference = '${ref}'`);
 
@@ -141,7 +141,7 @@ test('a payback in a foreign currency', { skip }, async (t) => {
   t.after(db.drop);
   const { admin, as } = db;
   admin(seed);
-  const { clear, pay, came, split, preview, apply, undo, shares, settled } = world(db);
+  const { clear, pay, came, split, preview, apply, undo, shares } = world(db);
   // On the arrival day (20 January, no rate of its own) one dollar is worth 0.90 euro, from the 18th.
   const rates = () => admin(`delete from public.fx_rates; insert into public.fx_rates (date, currency, rate_to_eur) values
     ('2027-01-10', 'USD', 0.8), ('2027-01-18', 'USD', 0.9), ('2027-01-21', 'USD', 0.5)`);
@@ -355,6 +355,10 @@ test('paybacks marked by an import before this change', { skip }, async (t) => {
   const { admin, as, applySql } = db;
   admin(seed);
   const { pay, came, split, apply, undo, shares, income } = world(db);
+  const schema = () => admin(`select string_agg(x, ';' order by x) from (
+    select concat(pg_get_functiondef(oid), proacl) x from pg_proc where pronamespace = 'public'::regnamespace and prokind = 'f'
+    union all select concat(table_name, column_name, data_type) from information_schema.columns where table_schema = 'public') s`);
+  const schemaBefore = schema();
   const batch = 'cccccccc-0000-0000-0000-000000000001';
   pay('lunch', 80);
   split('lunch', 20, { Anna: 60 });
@@ -374,5 +378,26 @@ test('paybacks marked by an import before this change', { skip }, async (t) => {
     ok(undo('from-anna'));
     assert.strictEqual(shares('lunch'), 'Anna 60-0=60');
     assert.strictEqual(income(), '67');
+  });
+
+  await t.test('rolled back, everything is as it was, and a payback recorded meanwhile can still be undone', () => {
+    pay('taxi', 40);
+    split('taxi', 10, { Anna: 30 });
+    came('sent', 30, { flow_type: "'transfer'", flow_source: "'rule'" });
+    came('later', 10, { flow_type: "'transfer'", flow_source: "'rule'" });
+    ok(apply('sent', { taxi: 30 }));
+
+    applySql('supabase/rollbacks/20270215000000_payback_by_hand.down.sql');
+    assert.strictEqual(schema(), schemaBefore);
+    assert.strictEqual(shares('taxi'), 'Anna 30-30=0');
+    ok(undo('sent'));
+    assert.strictEqual(shares('taxi'), 'Anna 30-0=30');
+    assert.strictEqual(admin("select concat_ws('/', flow_type, payback_contact) from public.transactions where entry_reference = 'sent'"), 'transfer');
+    assert.match(apply('later', { taxi: 10 }), /ERROR/);
+
+    // Then the update can run again.
+    applySql('supabase/migrations/20270215000000_payback_by_hand.sql');
+    ok(apply('later', { taxi: 10 }));
+    assert.strictEqual(shares('taxi'), 'Anna 30-10=20');
   });
 });

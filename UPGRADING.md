@@ -10,6 +10,13 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### A payback can be marked by hand on a transfer, and in another currency
+- **Migration:** `20270215000000_payback_by_hand`. Apply it with `supabase db push --linked`, after `20270213000000_payback_on_shares` and `20270214000000_uncounted_credits` (one push applies all, in order). No function or dashboard change.
+- What changes: a payback is money a friend sends back to you. You can now mark a payment as a payback when Alopex took it for a transfer between your own accounts. Undoing it makes it a transfer again. These are refused: a payment that is still pending, a refund, your own money, a split payment and a payment linked to Splitwise.
+- Currencies: a payback can now pay a bill in another currency. The bill counts at its value on the day the payback arrived (the newest exchange rate on or before that day). If the payback is at most 3% short of the debt, or at most 3% over it, you can say the bill is paid in full and the difference is ignored. The dashboard does not ask this yet; a later dashboard update does.
+- Splitwise files: importing a file no longer links a payment you already recorded as a payback, and undoing an import no longer changes that payback. Paybacks that an older import had already linked lose that link when you apply this migration, so you can undo them again. The Splitwise expense itself is not changed.
+- **Roll back:** run `supabase/rollbacks/20270215000000_payback_by_hand.down.sql`, then `supabase migration repair --status reverted 20270215000000 --linked`. Roll this one back before `20270214000000_uncounted_credits` and `20270213000000_payback_on_shares`. Paybacks you recorded stay and can still be undone, but a transfer then comes back as one you marked by hand. Splitwise links taken off older paybacks do not come back.
+
 ### Credits the bank does not explain are not counted as income until you answer
 - **Migration:** `20270214000000_uncounted_credits`. Apply it with `supabase db push --linked`, then `supabase functions deploy post-sync`. The migration must come first: the new `post-sync` reads functions this migration adds, and fails without them.
 - **Your past income totals will go down.** Some banks, Trade Republic above all, send a credit (money in) with only a date and an amount. Alopex counted all of them as income, also when you had sold an investment or moved your own money. A credit with no name, no text and no bank code is now "not counted yet": out of income, still in your balance. This includes past credits. Income goes back up only for the credits you answer as income.

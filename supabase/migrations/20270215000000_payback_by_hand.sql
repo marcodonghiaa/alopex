@@ -124,12 +124,12 @@ begin
                 -- Money out only: a split refund that came in is money you owe them.
                 join public.transactions t on t.user_id = p.user_id and t.account_uid = p.account_uid
                  and t.entry_reference = p.entry_reference and t.credit_debit_indicator = 'DBIT'
-               -- Everything is compared in the currency of the payback. A bill with no known rate is left out.
-               cross join lateral (
-                 select public.value_in_payback(p.open, p.currency, v_credit.currency, v_credit.booking_date) as open_value
-               ) v
-               where p.user_id = uid and p.person_key = lower(v_contact) and p.open > 0
-                 and v.open_value is not null
+                -- Everything is compared in the currency of the payback. A bill with no known rate is left out.
+                cross join lateral (
+                  select public.value_in_payback(p.open, p.currency, v_credit.currency, v_credit.booking_date) as open_value
+                ) v
+              where p.user_id = uid and p.person_key = lower(v_contact) and p.open > 0
+                and v.open_value is not null
               window w as (order by p.booking_date, p.entry_reference, p.account_uid)
             ) o
         ) a
@@ -267,7 +267,6 @@ end;
 $$;
 revoke execute on function public.apply_payback(uuid, text, text, jsonb, boolean) from public, anon;
 grant execute on function public.apply_payback(uuid, text, text, jsonb, boolean) to authenticated;
-
 
 -- As before (20270208000000), and the shares this payback paid open again. It writes the shares, so it
 -- now runs with the owner's rights: every statement is tied to the signed-in user.

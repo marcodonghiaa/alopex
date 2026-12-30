@@ -1,5 +1,6 @@
 -- Rollback of 20270215000000_payback_by_hand: a payment marked as a transfer can no longer be a payback, a
--- payback must be in the currency of the bill, and a Splitwise import marks a payback again.
+-- payback must be in the currency of the bill, a Splitwise import marks a payback again, and a pending
+-- payment can be a payback again.
 -- Paybacks recorded meanwhile stay, and can still be undone. Undo then gives a transfer back as one the
 -- user marked by hand, whoever marked it before. Marks taken off older paybacks do not come back.
 --   supabase migration repair --status reverted 20270215000000 --linked
@@ -352,6 +353,23 @@ begin
   return jsonb_build_object('shares', n_shares, 'links', n_links);
 end;
 $function$;
+
+CREATE OR REPLACE FUNCTION public.payback_eligible(t transactions)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select t.credit_debit_indicator = 'CRDT'
+     and t.deleted_at is null
+     and t.amount > 0
+     and coalesce(t.flow_type, 'income') in ('income', 'uncounted')
+     and t.import_batch_id is null
+     and t.personal_amount is null
+     and t.refund_of is null
+     and not coalesce(t.own_counterparty, false)
+$function$
+;
 
 drop function public.can_be_payback(public.transactions);
 drop function public.value_in_payback(numeric, text, text, date);

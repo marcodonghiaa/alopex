@@ -53,7 +53,7 @@ test('a payback marked by hand', { skip }, async (t) => {
   t.after(db.drop);
   const { admin, as } = db;
   admin(seed);
-  const { clear, pay, came, split, preview, apply, undo, shares, income } = world(db);
+  const { clear, pay, came, split, preview, apply, record, undo, shares, income } = world(db);
   // What the payment counts as, and who decided it: "transfer rule".
   const flow = (ref) => admin(`select coalesce(flow_type, 'none') || ' ' || coalesce(flow_source, 'none') from public.transactions where entry_reference = '${ref}'`);
 
@@ -113,6 +113,23 @@ test('a payback marked by hand', { skip }, async (t) => {
       assert.strictEqual(flow('from-anna'), before);
     });
   }
+
+  await t.test('the older record_payback call refuses a pending payment too, until the bank finishes it', () => {
+    clear();
+    pay('lunch', 80, { booking_date: 'current_date - 1' });
+    split('lunch', 20, { Anna: 20, Ben: 20, Carla: 20 });
+    came('from-anna', 20, { booking_date: 'current_date', pending: 'true' });
+    const toCheck = () => ok(as(A, "select coalesce(string_agg(entry_reference, ', '), 'none') from public.payback_candidates()"));
+
+    assert.strictEqual(toCheck(), 'none', 'not offered as a payback');
+    assert.match(record('from-anna'), /ERROR: .*Payment not found/);
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20, Carla 20-0=20');
+
+    admin("update public.transactions set pending = false where entry_reference = 'from-anna'");
+    assert.strictEqual(toCheck(), 'from-anna');
+    ok(record('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 20-20=0, Ben 20-0=20, Carla 20-0=20');
+  });
 
   await t.test('refused: a transfer between own accounts the user confirmed', () => {
     clear();
@@ -235,6 +252,42 @@ test('a payback in a foreign currency', { skip }, async (t) => {
     came('from-anna', 18.55);
     assert.deepStrictEqual(offer('from-anna'), { open: 20, value: 18, amount: 18, ask: false, not_placed: 0.55 });
     assert.match(paidInFull('from-anna', 18), /The difference is too big to count as paid in full/);
+  });
+
+  await t.test('several bills paid together: the 3% is of all of them, not of the last one', () => {
+    // Two shares of 20 dollars, 18 euro each: 36 together, so 1.08 is the limit (6% of the last bill).
+    const twoBills = () => {
+      dollarLunch();
+      pay('taxi', 40, { currency: "'USD'", booking_date: "'2027-01-11'" });
+      split('taxi', 20, { Anna: 20 });
+    };
+    const asked = (ref) => JSON.parse(ok(preview(ref))).shares.map((s) => [s.entry_reference, s.amount, s.ask_paid_in_full]);
+    const taxiInFull = (ref, amount) => as(A, `select public.apply_payback('${BANK}', '${ref}', 'Anna', '${JSON.stringify([
+      { account_uid: ACC, entry_reference: 'lunch', amount: 18 },
+      { account_uid: ACC, entry_reference: 'taxi', amount, paid_in_full: true }])}'::jsonb)`);
+
+    twoBills();
+    came('from-anna', 34.92);
+    assert.deepStrictEqual(asked('from-anna'), [['lunch', 18, false], ['taxi', 16.92, true]]);
+    assert.strictEqual(JSON.parse(ok(taxiInFull('from-anna', 16.92))).not_placed, 0);
+    assert.strictEqual(shares('lunch'), 'Anna 20-20=0, Ben 20-0=20');
+    assert.strictEqual(shares('taxi'), 'Anna 20-20=0');
+    ok(undo('from-anna'));
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20');
+    assert.strictEqual(shares('taxi'), 'Anna 20-0=20');
+
+    twoBills();
+    came('too-little', 34.91);
+    assert.deepStrictEqual(asked('too-little'), [['lunch', 18, false], ['taxi', 16.91, false]]);
+    assert.match(taxiInFull('too-little', 16.91), /The difference is too big to count as paid in full/);
+    assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 20-0=20', 'a refused answer writes nothing');
+    assert.strictEqual(shares('taxi'), 'Anna 20-0=20');
+
+    twoBills();
+    came('too-much', 37.08);
+    assert.deepStrictEqual(asked('too-much'), [['lunch', 18, false], ['taxi', 18, true]]);
+    assert.strictEqual(JSON.parse(ok(taxiInFull('too-much', 18))).not_placed, 0);
+    assert.strictEqual(shares('taxi'), 'Anna 20-20=0');
   });
 });
 

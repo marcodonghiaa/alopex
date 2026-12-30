@@ -1,9 +1,30 @@
 -- A payback marked by hand: also a payment wrongly marked as a transfer, also in another currency than the
--- bill. And a Splitwise import leaves a payment that is already a payback alone.
+-- bill. A Splitwise import leaves a payment that is already a payback alone. And a pending payment can no
+-- longer be a payback, also not through record_payback.
 
 -- Who decided the flow before the payback. Kept for a type the user set and for a transfer, so undo gives
 -- those back as they were; any other payment goes back to the type the app works out.
 alter table public.transactions add column if not exists payback_prior_source text;
+
+-- Which payments automatic matching and record_payback may use. New: not a pending one. The bank can still
+-- change or cancel it, and the debt would stay closed.
+CREATE OR REPLACE FUNCTION public.payback_eligible(t transactions)
+ RETURNS boolean
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$
+  select t.credit_debit_indicator = 'CRDT'
+     and t.deleted_at is null
+     and t.amount > 0
+     and coalesce(t.flow_type, 'income') in ('income', 'uncounted')
+     and t.import_batch_id is null
+     and t.personal_amount is null
+     and t.refund_of is null
+     and not coalesce(t.own_counterparty, false)
+    and not coalesce(t.pending, false)
+$function$
+;
 
 -- Which payments the user may mark as a payback. payback_eligible stays narrower: automatic matching and
 -- record_payback use it, and they must not touch transfers.
@@ -81,9 +102,10 @@ begin
            'account_uid', s.account_uid, 'entry_reference', s.entry_reference, 'person', s.person,
            'booking_date', s.booking_date, 'currency', s.currency, 'open', s.open,
            'open_value', s.open_value, 'amount', s.amount,
-           -- A small gap in another currency is most likely the exchange rate: ask, never decide.
+           -- A small gap in another currency is most likely the exchange rate: ask, never decide. Small is
+           -- 3% of all the shares this payback pays, because the rate moved the whole payment.
            'ask_paid_in_full', s.currency <> v_credit.currency and s.amount > 0
-             and s.gap <> 0 and abs(s.gap) <= 0.03 * s.open_value)
+             and s.gap <> 0 and abs(s.gap) <= 0.03 * s.total)
            order by s.nr), '[]'::jsonb),
          coalesce(sum(s.amount), 0)
     into v_shares, v_placed
@@ -92,7 +114,8 @@ begin
       -- that is left over once every share is paid.
       select a.*, a.open_value - a.amount
                   - case when a.nr = max(a.nr) filter (where a.amount > 0) over ()
-                         then v_credit.amount - sum(a.amount) over () else 0 end as gap
+                         then v_credit.amount - sum(a.amount) over () else 0 end as gap,
+             sum(a.open_value) filter (where a.amount > 0) over () as total
         from (
           -- One share of exactly this amount wins (the oldest such one). Otherwise oldest first, the last
           -- one in part.
@@ -148,6 +171,8 @@ declare
   v_paid numeric;
   v_extra numeric;
   v_sent numeric;
+  v_total numeric := 0;
+  v_gap numeric := 0;
   v_linked boolean := false;
 begin
   if uid is null then raise exception 'Not signed in'; end if;
@@ -196,15 +221,14 @@ begin
     if v_share.amount > v_value then raise exception 'That is more than is still open'; end if;
     if v_share.amount > v_left then raise exception 'The shares add up to more than this payment'; end if;
     v_sent := v_share.amount;
+    v_total := v_total + v_value;
     if v_share.paid_in_full then
       v_sent := v_share.amount + v_extra;
       v_extra := 0;
       if v_currency = v_credit.currency then
         raise exception 'Only a payment in another currency can be counted as paid in full';
       end if;
-      if abs(v_sent - v_value) > 0.03 * v_value then
-        raise exception 'The difference is too big to count as paid in full';
-      end if;
+      v_gap := v_gap + abs(v_sent - v_value);
     end if;
 
     -- A bill from before shares existed: save the equal parts it is read with, so one can be paid.
@@ -232,6 +256,10 @@ begin
                              p_account, p_ref, v_sent, v_credit.currency, v_sent * v_rate);
     v_left := v_left - v_sent;
   end loop;
+  -- The same 3% of all the shares together as in preview_payback. The error also takes back what the loop wrote.
+  if v_gap > 0.03 * v_total then
+    raise exception 'The difference is too big to count as paid in full';
+  end if;
 
   -- A type set by hand and a transfer are kept for undo; the rest goes back to the app.
   v_keep := coalesce(v_credit.flow_source = 'user' or v_credit.flow_type = 'transfer', false);

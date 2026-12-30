@@ -11,6 +11,7 @@ const { fullChainDb, skip } = require('./full-chain-db.js');
 
 const NAME = '20270207000000_splitwise_import_one_to_one';
 const GUARD = '20270209000000_splitwise_import_keeps_synced';
+const PAYBACK = '20270215000000_payback_by_hand';
 const A = 'aaaaaaaa-0000-0000-0000-000000000001';
 const B = 'bbbbbbbb-0000-0000-0000-000000000002';
 const lit = (v) => `'${JSON.stringify(v).replace(/'/g, "''")}'::jsonb`;
@@ -182,7 +183,7 @@ test('import_splitwise cancels out one row per synced expense', { skip }, async 
     assert.doesNotMatch(who, /anon/);
     assert.match(who, /authenticated/);
     // Newest first: undo each one, and compare with the migration that wrote the version before it.
-    for (const [undone, before] of [[GUARD, NAME], [NAME, '20261213000000_splitwise_api_sync']]) {
+    for (const [undone, before] of [[PAYBACK, GUARD], [GUARD, NAME], [NAME, '20261213000000_splitwise_api_sync']]) {
       applySql(`supabase/rollbacks/${undone}.down.sql`);
       const src = fs.readFileSync(`supabase/migrations/${before}.sql`, 'utf8');
       const previous = src.slice(src.indexOf('create or replace function public.import_splitwise('));
@@ -192,6 +193,7 @@ test('import_splitwise cancels out one row per synced expense', { skip }, async 
     }
     applySql(`supabase/migrations/${NAME}.sql`);
     applySql(`supabase/migrations/${GUARD}.sql`);
+    applySql(`supabase/migrations/${PAYBACK}.sql`);
     assert.strictEqual(def(), now);
     assert.strictEqual(roles(), who);
   });

@@ -335,6 +335,19 @@ test('extra money on a payment', { skip }, async (t) => {
     assert.strictEqual(bill('trip'), '0/Ben, Anna/f/no date');
   });
 
+  await t.test('you change the split after the extra; undo takes only the extra off, and Anna owes what she owed before it', () => {
+    clear();
+    pay('dinner', 50);
+    came('from-anna', 10);
+    apply('from-anna', {});
+    ok(place('from-anna', 'dinner'));
+    split('dinner', 25, { Anna: 25 });
+    assert.strictEqual(shares('dinner'), 'Anna 25-10=15');
+    undo('from-anna');
+    assert.strictEqual(shares('dinner'), 'Anna 15-0=15');
+    assert.strictEqual(bill('dinner'), '35/Anna/f/no date');
+  });
+
   await t.test('an amount with parts of a cent is refused', () => {
     clear();
     pay('dinner', 50);

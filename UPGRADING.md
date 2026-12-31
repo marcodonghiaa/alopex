@@ -10,6 +10,16 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Payback money that fits no debt can be placed
+- **Migration:** `20270216000000_payback_not_placed`. Apply it with `supabase db push --linked`, after `20270215000000_payback_by_hand`. No function or dashboard change.
+- What changes: a friend can send back more than they owe you in Alopex. The extra was never income, but it did nothing. The database can now list that money, also from paybacks you recorded before that lowered no debt, and you decide what happens to it:
+  - Put it on a payment. What that person still owes there is paid first. The rest lowers your own part, so your spending in the month of that payment goes down. It never goes below zero and never becomes income. A payment that is still pending, or linked to Splitwise, cannot take the money.
+  - Send it on to what they owe you in Splitwise. Alopex only notes this: also record it in Splitwise yourself. After the next Splitwise import or sync, Alopex goes by the new balance: if you did not record it there, the same debt shows as open again. Bills in Alopex come first.
+  - Dismiss it, so you are not asked again.
+- Undo payback takes back everything that payback did, including money you placed or dismissed this way. The payment is then ordinary money in again.
+- Nothing is placed by itself, and your totals do not change when you apply this. A payback that closed an old bill in one step and had money left over is not listed, and neither is one you record that way with the dashboard you have now. The dashboard does not show the list yet; a later dashboard update does, and it records paybacks per share. After that update you can undo such a payback and record it again to place the rest.
+- **Roll back:** run `supabase/rollbacks/20270216000000_payback_not_placed.down.sql`, then `supabase migration repair --status reverted 20270216000000 --linked`. Roll this one back before `20270215000000_payback_by_hand`. Extra money comes off the payments it was put on, so your spending there goes up again. Alopex forgets what was sent on to Splitwise. The paybacks themselves, what they paid of a debt, and money you dismissed stay as they are.
+
 ### A payback can be marked by hand on a transfer, and in another currency
 - **Migration:** `20270215000000_payback_by_hand`. Apply it with `supabase db push --linked`, after `20270213000000_payback_on_shares` and `20270214000000_uncounted_credits` (one push applies all, in order). No function or dashboard change.
 - What changes: a payback is money a friend sends back to you. You can now mark a payment as a payback when Alopex took it for a transfer between your own accounts. Undoing it makes it a transfer again. These are refused: a payment that is still pending, a refund, your own money, a split payment and a payment linked to Splitwise.

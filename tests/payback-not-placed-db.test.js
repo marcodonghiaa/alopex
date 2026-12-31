@@ -331,7 +331,8 @@ test('extra money on a payment', { skip }, async (t) => {
     admin("update public.transactions set amount = 30 where entry_reference = 'trip'");
     undo('from-anna');
     assert.strictEqual(shares('trip'), 'Ben 40-10=30');
-    assert.match(bill('trip'), /^0\/.*\/f\/no date$/);
+    // Anna's name stays while the shares are above the payment: the next bank change of the amount corrects it.
+    assert.strictEqual(bill('trip'), '0/Ben, Anna/f/no date');
   });
 
   await t.test('an amount with parts of a cent is refused', () => {
@@ -645,6 +646,13 @@ test('rolled back', { skip }, async (t) => {
   apply('from-carla', {}, 'Carla');
   ok(place('from-carla', 'cinema'));
   undo('from-carla');
+  // Extra money on a payment that Splitwise gave another own part since.
+  pay('concert', 50);
+  came('from-eva', 10);
+  apply('from-eva', {}, 'Eva');
+  ok(place('from-eva', 'concert'));
+  const batch = 'cccccccc-0000-0000-0000-000000000003';
+  admin(`update public.transactions set import_batch_id = '${batch}', personal_amount = 25 where entry_reference = 'concert'`);
 
   await t.test('applying it twice changes nothing', () => {
     const [before, rows] = [schemaOf(admin), admin('select string_agg(u::text, \';\' order by id) from public.payback_uses u')];
@@ -667,6 +675,13 @@ test('rolled back', { skip }, async (t) => {
     assert.strictEqual(shares('lunch'), 'Anna 20-0=20, Ben 40-40=0');
     assert.strictEqual(bill('dinner'), '-/-/f/no date');
     apply('from-anna', { lunch: 20 });
+  });
+
+  await t.test('a payment Splitwise changed since keeps that own part, and nothing of the extra', () => {
+    assert.strictEqual(bill('concert'), '25/-/f/no date');
+    ok(as(A, `select public.undo_splitwise_import('${batch}')`));
+    assert.strictEqual(bill('concert'), '-/-/f/no date');
+    admin("delete from public.transactions where entry_reference = 'concert'");
   });
 
   await t.test('and then every older one, back to before shares existed', () => {

@@ -8,14 +8,14 @@ do $$
 declare
   v_bills jsonb;
 begin
-  -- Not when a Splitwise link set the user's own part since.
-  select coalesce(jsonb_agg(jsonb_build_object('account', t.account_uid, 'ref', t.entry_reference)), '[]'::jsonb) into v_bills
+  -- own_part: the user's own part can go up again, because no Splitwise link set it since.
+  select coalesce(jsonb_agg(jsonb_build_object('account', t.account_uid, 'ref', t.entry_reference, 'own_part',
+           t.import_batch_id is null or t.personal_amount = t.amount - (
+             select sum(s.amount) from public.payment_shares s
+              where s.account_uid = t.account_uid and s.entry_reference = t.entry_reference))), '[]'::jsonb) into v_bills
     from public.transactions t
    where exists (select 1 from public.payback_uses u
-                  where u.kind = 'extra' and u.bill_account = t.account_uid and u.bill_ref = t.entry_reference)
-     and (t.import_batch_id is null or t.personal_amount = t.amount - (
-            select sum(s.amount) from public.payment_shares s
-             where s.account_uid = t.account_uid and s.entry_reference = t.entry_reference));
+                  where u.kind = 'extra' and u.bill_account = t.account_uid and u.bill_ref = t.entry_reference);
   with extra as (
     select u.bill_account, u.bill_ref, u.person_key, sum(u.amount) as amount from public.payback_uses u
      where u.kind = 'extra' group by u.bill_account, u.bill_ref, u.person_key
@@ -29,10 +29,12 @@ begin
      and s.person_key = e.person_key and s.amount > e.amount;
   delete from public.payback_uses where kind in ('extra', 'splitwise');
   update public.transactions t
-     set personal_amount = case when b.owed is not null then greatest(t.amount - b.owed, 0) end, owed_by = b.names,
+     set personal_amount = case when b.own_part is not true then t.personal_amount
+                                when b.owed is not null then greatest(t.amount - b.owed, 0) end,
+         owed_by = b.names,
          owed_settled = b.settled, settled_at = case when b.settled then t.settled_at end
-    from (select x.account, x.ref, s.owed, s.names, s.owed is not null and public.all_shares_paid(x.account, x.ref) as settled
-            from jsonb_to_recordset(v_bills) as x(account uuid, ref text)
+    from (select x.account, x.ref, x.own_part, s.owed, s.names, s.owed is not null and public.all_shares_paid(x.account, x.ref) as settled
+            from jsonb_to_recordset(v_bills) as x(account uuid, ref text, own_part boolean)
            cross join lateral (
              select sum(p.amount) as owed, string_agg(p.person, ', ' order by p.position) as names
                from public.payment_shares p

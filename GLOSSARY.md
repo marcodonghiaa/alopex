@@ -24,8 +24,11 @@ _Avoid_: Unknown income, unmatched row
 The part of a payment that the person made for someone else and expects back. It is not the person's own spending.
 _Avoid_: Loan, credit
 
+**Share**:
+The part of a shared payment that one named person owes. Your own part is not a share.
+
 **Payback**:
-Money someone sends back for money advanced to them. It is not income: it lowers what that person still owes.
+Money someone sends back for money advanced to them. It is not income: it lowers what that person still owes. Money above that can lower the spending it was for, never below zero.
 _Avoid_: Reimbursement, refund, income
 
 **Regular income**:

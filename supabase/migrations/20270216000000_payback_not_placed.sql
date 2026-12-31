@@ -204,7 +204,7 @@ begin
   if v_contact like '%,%' then raise exception 'A name cannot contain a comma'; end if;
   v_left := public.payback_left(v_credit);
   if v_left <= 0 then raise exception 'Nothing is left of this payback'; end if;
-  if p_amount <= 0 then raise exception 'Choose an amount'; end if;
+  if p_amount <= 0 or p_amount <> round(p_amount, 2) then raise exception 'Choose an amount'; end if;
   if p_amount > v_left then raise exception 'That is more than is left of this payback'; end if;
 
   if coalesce(p_splitwise, false) then
@@ -301,15 +301,16 @@ as $$
 declare
   v_bills jsonb;
 begin
-  -- extra: this payback lowered the user's own part of the bill. Not when a Splitwise link set that part since.
-  select coalesce(jsonb_agg(jsonb_build_object('account', b.account, 'ref', b.ref, 'extra', b.extra)), '[]'::jsonb) into v_bills
-    from (select x.account, x.ref,
+  -- extra: this payback lowered the user's own part of the bill. own_part: that part can go up again, because no
+  -- Splitwise link set it since.
+  select coalesce(jsonb_agg(jsonb_build_object('account', b.account, 'ref', b.ref, 'extra', b.extra, 'own_part', b.own_part)), '[]'::jsonb) into v_bills
+    from (select x.account, x.ref, bool_or(x.extra) as extra,
                  bool_or(x.extra) and exists (
                    select 1 from public.transactions t
                     where t.user_id = p_user and t.account_uid = x.account and t.entry_reference = x.ref
                       and (t.import_batch_id is null or t.personal_amount = t.amount - (
                              select sum(s.amount) from public.payment_shares s
-                              where s.account_uid = x.account and s.entry_reference = x.ref))) as extra
+                              where s.account_uid = x.account and s.entry_reference = x.ref))) as own_part
             from (select u.bill_account as account, u.bill_ref as ref, u.kind = 'extra' as extra from public.payback_uses u
                    where u.user_id = p_user and u.payback_account = p_account and u.payback_ref = p_ref
                      and u.bill_ref is not null
@@ -336,14 +337,16 @@ begin
    where u.user_id = p_user and u.payback_account = p_account and u.payback_ref = p_ref;
 
   update public.transactions t
-     set personal_amount = case when not b.extra then t.personal_amount
-                                when b.owed is not null then greatest(t.amount - b.owed, 0) end,
-         owed_by = case when b.extra then b.names else t.owed_by end,
+     -- The bank can have lowered the payment below what the others owe. The own part is zero then, and stays.
+     set personal_amount = case when b.own_part and b.owed is null then null
+                                when b.own_part and b.owed <= t.amount then t.amount - b.owed
+                                else t.personal_amount end,
+         owed_by = case when b.extra and (b.owed is null or b.owed <= t.amount) then b.names else t.owed_by end,
          owed_settled = b.settled, settled_at = case when b.settled then t.settled_at end,
          settled_by_account = null, settled_by_ref = null
-    from (select x.account, x.ref, x.extra, s.owed, s.names,
+    from (select x.account, x.ref, x.extra, x.own_part, s.owed, s.names,
                  s.owed is not null and public.all_shares_paid(x.account, x.ref) as settled
-            from jsonb_to_recordset(v_bills) as x(account uuid, ref text, extra boolean)
+            from jsonb_to_recordset(v_bills) as x(account uuid, ref text, extra boolean, own_part boolean)
            cross join lateral (
              select sum(p.amount) as owed, string_agg(p.person, ', ' order by p.position) as names
                from public.payment_shares p

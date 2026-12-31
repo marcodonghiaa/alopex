@@ -302,6 +302,47 @@ test('extra money on a payment', { skip }, async (t) => {
       assert.strictEqual(shares('dinner'), 'none');
     });
   }
+
+  await t.test('Splitwise changes your part of the dinner after the import; payback and import undone: nothing of the split is left', () => {
+    clear();
+    pay('dinner', 50);
+    came('from-anna', 10);
+    apply('from-anna', {});
+    ok(place('from-anna', 'dinner'));
+    const batch = 'cccccccc-0000-0000-0000-000000000002';
+    const row = { fingerprint: 'row', booking_date: '2027-01-10', description: 'Dinner', category: 'Dine Out', amount: 20, currency: 'EUR', linked_account_uid: ACC, linked_entry_reference: 'dinner' };
+    ok(as(A, `select public.import_splitwise('${batch}', 'Trip', '2027-01-01', '2027-01-31', '${JSON.stringify([row])}'::jsonb, '[]'::jsonb)`));
+    admin("update public.transactions set personal_amount = 25 where entry_reference = 'dinner'");
+    undo('from-anna');
+    assert.strictEqual(bill('dinner'), '25/-/f/no date', 'your part is what Splitwise says');
+    ok(as(A, `select public.undo_splitwise_import('${batch}')`));
+    assert.strictEqual(bill('dinner'), '-/-/f/no date');
+    split('dinner', 25, { Ben: 25 });
+  });
+
+  await t.test('the bank lowers the payment below what the others owe: undo still works', () => {
+    clear();
+    pay('trip', 90);
+    split('trip', 50, { Ben: 40 });
+    ok(as(A, `select public.settle_share('${ACC}', 'trip', 'Ben', 10)`));
+    came('from-anna', 10);
+    apply('from-anna', {});
+    ok(place('from-anna', 'trip'));
+    admin("update public.transactions set amount = 30 where entry_reference = 'trip'");
+    undo('from-anna');
+    assert.strictEqual(shares('trip'), 'Ben 40-10=30');
+    assert.match(bill('trip'), /^0\/.*\/f\/no date$/);
+  });
+
+  await t.test('an amount with parts of a cent is refused', () => {
+    clear();
+    pay('dinner', 50);
+    came('from-anna', 10);
+    apply('from-anna', {});
+    assert.match(place('from-anna', 'dinner', 0.004), /Choose an amount/);
+    assert.match(place('from-anna', 'dinner', 5.005), /Choose an amount/);
+    assert.strictEqual(shares('dinner'), 'none');
+  });
 });
 
 test('the list of money not placed', { skip }, async (t) => {

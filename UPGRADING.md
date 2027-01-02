@@ -10,6 +10,11 @@ To roll a change back: run its file from `supabase/rollbacks/` in the Supabase S
 
 ## Unreleased
 
+### Trade Republic card payments can get their shop name from the CSV
+- **Migration:** `20270217000000_card_names`. Apply it with `supabase db push --linked`. No function or dashboard change is needed for it.
+- What changes: Trade Republic's bank link sends no shop name, so card payments show none. The database can now keep the card payments from Trade Republic's CSV file and give each shop name to the bank payment of exactly the same amount, on the same day, or else within 3 days. If more than one fits, no name is given. Names are worked out again on every match, so one can move or disappear when a better or a second payment arrives; a transfer between your own accounts is never named. Only the name is added: amount, date, type, category and what you changed by hand stay. A card payment the bank has not sent yet creates no payment; it is kept and named after a later bank sync. These kept card payments count nowhere. The dashboard does not send them yet; a later dashboard update does.
+- **Roll back:** run `supabase/rollbacks/20270217000000_card_names.down.sql`, then `supabase migration repair --status reverted 20270217000000 --linked`. The names given this way are removed and the kept card payments are deleted.
+
 ### Payback money that fits no debt can be placed
 - **Migration:** `20270216000000_payback_not_placed`. Apply it with `supabase db push --linked`, after `20270215000000_payback_by_hand`. No function or dashboard change.
 - What changes: a friend can send back more than they owe you in Alopex. The extra was never income, but it did nothing. The database can now list that money, also from paybacks you recorded before that lowered no debt, and you decide what happens to it:
